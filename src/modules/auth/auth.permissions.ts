@@ -11,12 +11,12 @@ import type {
  */
 export const ROLE_PERMISSIONS: RolePermissionMatrix = {
   OWNER: {
-    staff: ['create', 'read', 'update', 'delete', 'reset_password'],
+    staff: ['create', 'read', 'update', 'delete', 'change_role', 'manage_shifts', 'reset_password'],
     leaves: ['create', 'read', 'cancel'],
     audit: ['read'],
   },
   ADMIN: {
-    staff: ['create', 'read', 'update', 'delete', 'reset_password'],
+    staff: ['create', 'read', 'update', 'delete', 'change_role', 'manage_shifts', 'reset_password'],
     leaves: ['create', 'read', 'cancel'],
     audit: ['read'],
   },

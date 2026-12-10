@@ -133,3 +133,27 @@ export function authorize(resource: PermissionResource, action: PermissionAction
     }
   };
 }
+
+/**
+ * Enforces staff:change_role permission when the request body includes a role change.
+ */
+export function authorizeRoleChangeIfPresent(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): void {
+  try {
+    const body = req.body as Record<string, unknown> | undefined;
+    if (body && body['role'] !== undefined) {
+      const auth = getAuthStaff(res);
+      if (!hasPermission(auth.role, 'staff', 'change_role')) {
+        throw TryError('Forbidden: insufficient permissions', 403, 'FORBIDDEN');
+      }
+    }
+    next();
+  }
+  catch (err: unknown)
+  {
+    CatchError(err, res);
+  }
+}

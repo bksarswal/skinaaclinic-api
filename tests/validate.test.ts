@@ -67,7 +67,7 @@ describe('validate middleware', () => {
       .post('/items/not-an-id?limit=0')
       .send({ email: 'bad-email' });
 
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(422);
     expect(res.body.success).toBe(false);
     expect(res.body.code).toBe('VALIDATION_ERROR');
     expect(res.body.errors).toEqual(

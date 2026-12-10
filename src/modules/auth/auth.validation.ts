@@ -51,7 +51,9 @@ export const staffShiftSchema = z.object({
 });
 
 export const authPermissionsSchema = z.object({
-  staff: z.array(z.enum(['create', 'read', 'update', 'delete', 'reset_password'])),
+  staff: z.array(
+    z.enum(['create', 'read', 'update', 'delete', 'change_role', 'manage_shifts', 'reset_password']),
+  ),
   leaves: z.array(z.enum(['create', 'read', 'cancel'])),
   audit: z.array(z.enum(['read'])),
 });

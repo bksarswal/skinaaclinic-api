@@ -98,7 +98,7 @@ export function validate<
     }
 
     if (issues.length > 0) {
-      CatchError(TryError('Validation failed', 400, 'VALIDATION_ERROR', issues), res);
+      CatchError(TryError('Validation failed', 422, 'VALIDATION_ERROR', issues), res);
       return;
     }
 

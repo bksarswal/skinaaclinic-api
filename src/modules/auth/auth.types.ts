@@ -3,7 +3,14 @@ import type { AuditRequestContext, DoctorProfile, StaffRole, StaffShift } from '
 
 export type PermissionResource = 'staff' | 'leaves' | 'audit';
 
-export type StaffAction = 'create' | 'read' | 'update' | 'delete' | 'reset_password';
+export type StaffAction =
+  | 'create'
+  | 'read'
+  | 'update'
+  | 'delete'
+  | 'change_role'
+  | 'manage_shifts'
+  | 'reset_password';
 export type LeaveAction = 'create' | 'read' | 'cancel';
 export type AuditActionPermission = 'read';
 export type PermissionAction = StaffAction | LeaveAction | AuditActionPermission;

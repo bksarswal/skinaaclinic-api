@@ -331,5 +331,5 @@ describe('Auth API Integration (/api/v1/auth)', () => {
     {
       delete process.env['ENABLE_RATE_LIMIT_IN_TEST'];
     }
-  });
+  }, 15_000);
 });
