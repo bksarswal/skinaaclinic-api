@@ -26,13 +26,15 @@ export const staffLeaveParamsSchema = z.object({
   leaveId: objectIdSchema,
 });
 
-export const doctorProfileInputSchema = z.object({
-  specialization: z.string().trim().min(1, 'Specialization is required').max(120),
-  qualification: z.string().trim().min(1).max(120).optional(),
-  registrationNumber: z.string().trim().min(1).max(120).optional(),
-  slotDurationMinutes: z.number().int().min(5).max(120),
-  consultationFeePaise: z.number().int().nonnegative().optional(),
-});
+export const doctorProfileInputSchema = z
+  .object({
+    specialization: z.string().trim().min(1, 'Specialization is required').max(120),
+    qualification: z.string().trim().min(1).max(120).optional(),
+    registrationNumber: z.string().trim().min(1).max(120).optional(),
+    slotDurationMinutes: z.number().int().min(5).max(120),
+    consultationFeePaise: z.number().int().nonnegative().optional(),
+  })
+  .strict();
 
 export const staffShiftInputSchema = z
   .object({
@@ -40,6 +42,7 @@ export const staffShiftInputSchema = z
     startTime: timeStringSchema,
     endTime: timeStringSchema,
   })
+  .strict()
   .refine((shift) => timeToMinutes(shift.endTime) > timeToMinutes(shift.startTime), {
     message: 'Shift endTime must be after startTime',
     path: ['endTime'],
@@ -81,6 +84,7 @@ export const createStaffBodySchema = z
     doctorProfile: doctorProfileInputSchema.nullable().optional(),
     shifts: z.array(staffShiftInputSchema).optional(),
   })
+  .strict()
   .superRefine((data, ctx) => {
     if (data.role === 'DOCTOR' && !data.doctorProfile) {
       ctx.addIssue({
@@ -118,6 +122,7 @@ export const updateStaffBodySchema = z
     doctorProfile: doctorProfileInputSchema.nullable().optional(),
     shifts: z.array(staffShiftInputSchema).optional(),
   })
+  .strict()
   .superRefine((data, ctx) => {
     if (Object.keys(data).length === 0) {
       ctx.addIssue({
@@ -134,20 +139,24 @@ export const updateStaffBodySchema = z
     }
   });
 
-export const updateShiftsBodySchema = z.object({
-  shifts: z
-    .array(staffShiftInputSchema)
-    .refine((shifts) => !hasOverlappingShifts(shifts), {
-      message: 'Shifts cannot overlap within the same day',
-    }),
-});
+export const updateShiftsBodySchema = z
+  .object({
+    shifts: z
+      .array(staffShiftInputSchema)
+      .refine((shifts) => !hasOverlappingShifts(shifts), {
+        message: 'Shifts cannot overlap within the same day',
+      }),
+  })
+  .strict();
 
-export const adminResetPasswordBodySchema = z.object({
-  newTemporaryPassword: z
-    .string()
-    .min(PASSWORD_MIN_LENGTH, `Password must be at least ${PASSWORD_MIN_LENGTH} characters`)
-    .max(PASSWORD_MAX_LENGTH, `Password must be at most ${PASSWORD_MAX_LENGTH} characters`),
-});
+export const adminResetPasswordBodySchema = z
+  .object({
+    newTemporaryPassword: z
+      .string()
+      .min(PASSWORD_MIN_LENGTH, `Password must be at least ${PASSWORD_MIN_LENGTH} characters`)
+      .max(PASSWORD_MAX_LENGTH, `Password must be at most ${PASSWORD_MAX_LENGTH} characters`),
+  })
+  .strict();
 
 export const createLeaveBodySchema = z
   .object({
@@ -157,6 +166,7 @@ export const createLeaveBodySchema = z
     endTime: timeStringSchema.nullable().optional(),
     reason: z.string().trim().max(500).optional(),
   })
+  .strict()
   .superRefine((data, ctx) => {
     if (data.endDate < data.startDate) {
       ctx.addIssue({

@@ -152,7 +152,8 @@ describe('Staff API Integration (/api/v1/staff)', () => {
     expect(invalidCreate.status).toBe(422);
     expect(invalidCreate.body.code).toBe('VALIDATION_ERROR');
 
-    // 201 create doctor
+    // 201 create doctor & ensure temporary password is never echoed in response or audit logs
+    const tempPass = 'TempDoc123!';
     const createRes = await ownerAgent
       .post('/api/v1/staff')
       .set(CSRF_HEADER_NAME, CSRF_HEADER_VALUE)
@@ -160,7 +161,7 @@ describe('Staff API Integration (/api/v1/staff)', () => {
         fullName: 'Dr. Nisha',
         email: 'nisha@skinaaclinic.com',
         phone: '9876500100',
-        temporaryPassword: 'TempDoc123!',
+        temporaryPassword: tempPass,
         role: 'DOCTOR',
         doctorProfile: {
           specialization: 'Trichology',
@@ -172,6 +173,41 @@ describe('Staff API Integration (/api/v1/staff)', () => {
     const nishaId = createRes.body.data.staff.id as string;
     expect(createRes.body.data.staff.phone).toBe('+919876500100');
     expect(createRes.body.data.staff.mustChangePassword).toBe(true);
+    expect(JSON.stringify(createRes.body)).not.toContain(tempPass);
+    expect(createRes.body.data.staff).not.toHaveProperty('temporaryPassword');
+    expect(createRes.body.data.staff).not.toHaveProperty('passwordHash');
+
+    const createAudits = await AuditLogModel.find({
+      action: 'STAFF_CREATED',
+      resourceId: nishaId,
+    }).lean();
+    expect(createAudits).toHaveLength(1);
+    expect(JSON.stringify(createAudits)).not.toContain(tempPass);
+
+    // 422 strict body rejects unknown and internal fields on PATCH and POST
+    for (const forbiddenField of [
+      { passwordHash: 'hack' },
+      { sessionsValidAfter: new Date().toISOString() },
+      { failedLoginAttempts: 0 },
+      { lockUntil: null },
+      { deletedAt: null },
+      { createdBy: nishaId },
+      { concurrencyVersion: 99 },
+      { unknownField: 'abc' },
+    ]) {
+      const strictPatchRes = await ownerAgent
+        .patch(`/api/v1/staff/${nishaId}`)
+        .set(CSRF_HEADER_NAME, CSRF_HEADER_VALUE)
+        .send(forbiddenField);
+      expect(strictPatchRes.status).toBe(422);
+      expect(strictPatchRes.body.code).toBe('VALIDATION_ERROR');
+    }
+
+    // 422 pagination limit > 100 or <= 0
+    expect((await ownerAgent.get('/api/v1/staff?limit=101')).status).toBe(422);
+    expect((await ownerAgent.get('/api/v1/staff?limit=0')).status).toBe(422);
+    expect((await ownerAgent.get('/api/v1/staff?page=0')).status).toBe(422);
+    expect((await ownerAgent.get(`/api/v1/staff/${nishaId}/leaves?limit=101`)).status).toBe(422);
 
     // 409 duplicate email
     const dupEmailRes = await ownerAgent
@@ -242,13 +278,23 @@ describe('Staff API Integration (/api/v1/staff)', () => {
     expect(goodShifts.status).toBe(200);
     expect(goodShifts.body.data.staff.shifts).toHaveLength(2);
 
-    // POST /:id/reset-password
+    // POST /:id/reset-password must never echo password in response or audit logs
+    const resetTemp = 'ResetTemp123!';
     const resetPwdRes = await ownerAgent
       .post(`/api/v1/staff/${nishaId}/reset-password`)
       .set(CSRF_HEADER_NAME, CSRF_HEADER_VALUE)
-      .send({ newTemporaryPassword: 'ResetTemp123!' });
+      .send({ newTemporaryPassword: resetTemp });
     expect(resetPwdRes.status).toBe(200);
     expect(resetPwdRes.body.data.staff.mustChangePassword).toBe(true);
+    expect(JSON.stringify(resetPwdRes.body)).not.toContain(resetTemp);
+    expect(resetPwdRes.body.data.staff).not.toHaveProperty('passwordHash');
+
+    const resetAudits = await AuditLogModel.find({
+      action: 'STAFF_PASSWORD_RESET',
+      resourceId: nishaId,
+    }).lean();
+    expect(resetAudits).toHaveLength(1);
+    expect(JSON.stringify(resetAudits)).not.toContain(resetTemp);
 
     // DELETE /:id
     const deleteRes = await ownerAgent
@@ -293,6 +339,23 @@ describe('Staff API Integration (/api/v1/staff)', () => {
       .set(CSRF_HEADER_NAME, CSRF_HEADER_VALUE)
       .send({ newTemporaryPassword: 'NewPass123!' });
     expect(adminResetOwner.status).toBe(403);
+
+    const secondAdmin = await StaffService.create(
+      {
+        fullName: 'Second Admin',
+        email: 'admin2@skinaaclinic.com',
+        phone: '9876543299',
+        temporaryPassword: 'TempPass123!',
+        role: 'ADMIN',
+      },
+      { id: owner.id, role: 'OWNER' },
+    );
+
+    const adminResetOtherAdmin = await adminAgent
+      .post(`/api/v1/staff/${secondAdmin.id}/reset-password`)
+      .set(CSRF_HEADER_NAME, CSRF_HEADER_VALUE)
+      .send({ newTemporaryPassword: 'NewPass123!' });
+    expect(adminResetOtherAdmin.status).toBe(403);
 
     const adminUpdateOwner = await adminAgent
       .patch(`/api/v1/staff/${owner.id}`)
@@ -342,6 +405,13 @@ describe('Staff API Integration (/api/v1/staff)', () => {
     expect((await accAgent.get(`/api/v1/staff/${doctor.id}/leaves`)).status).toBe(403);
     expect((await recAgent.get(`/api/v1/staff/${doctor.id}/leaves`)).status).toBe(403);
     expect((await adminAgent.get(`/api/v1/staff/${admin.id}`)).status).toBe(200);
+
+    // ADMIN can reset password for DOCTOR (non-OWNER/non-ADMIN)
+    const adminResetDoctor = await adminAgent
+      .post(`/api/v1/staff/${doctor.id}/reset-password`)
+      .set(CSRF_HEADER_NAME, CSRF_HEADER_VALUE)
+      .send({ newTemporaryPassword: 'DocReset123!' });
+    expect(adminResetDoctor.status).toBe(200);
   });
 
   it('manages leaves over HTTP: create (201), overlap (409), validation (422), DOCTOR own-only (200/403), cancel (200)', async () => {
@@ -392,10 +462,25 @@ describe('Staff API Integration (/api/v1/staff)', () => {
       .set(CSRF_HEADER_NAME, CSRF_HEADER_VALUE);
     expect(docCancelAttempt.status).toBe(403);
 
-    // DOCTOR can list own leaves (200) but not another staff's leaves (403)
+    // DOCTOR can list own leaves (200) but not another doctor's leaves (403)
+    const secondDoctor = await StaffService.create(
+      {
+        fullName: 'Dr. Second',
+        email: 'doctor2@skinaaclinic.com',
+        phone: '9876543288',
+        temporaryPassword: 'TempPass123!',
+        role: 'DOCTOR',
+        doctorProfile: { specialization: 'Hair', slotDurationMinutes: 15 },
+      },
+      { id: owner.id, role: 'OWNER' },
+    );
+
     const docOwnLeaves = await docAgent.get(`/api/v1/staff/${doctor.id}/leaves`);
     expect(docOwnLeaves.status).toBe(200);
     expect(docOwnLeaves.body.data.items).toHaveLength(1);
+
+    const docOtherDoctorLeaves = await docAgent.get(`/api/v1/staff/${secondDoctor.id}/leaves`);
+    expect(docOtherDoctorLeaves.status).toBe(403);
 
     const docOtherLeaves = await docAgent.get(`/api/v1/staff/${owner.id}/leaves`);
     expect(docOtherLeaves.status).toBe(403);
@@ -406,6 +491,37 @@ describe('Staff API Integration (/api/v1/staff)', () => {
       .set(CSRF_HEADER_NAME, CSRF_HEADER_VALUE);
     expect(cancelRes.status).toBe(200);
     expect(cancelRes.body.data.leave.status).toBe('CANCELLED');
+  });
+
+  it('handles concurrent staff creation with identical email returning one 201 and one 409', async () => {
+    await seedAllRoles();
+    const { agent: ownerAgent } = await loginAs(
+      'owner@skinaaclinic.com',
+      'TempPass123!',
+      'OwnerFinal123!',
+    );
+
+    const payload = {
+      fullName: 'Concurrent Staff',
+      email: 'concurrent@skinaaclinic.com',
+      phone: '9876500999',
+      temporaryPassword: 'TempPass123!',
+      role: 'TELECALLER' as const,
+    };
+
+    const [res1, res2] = await Promise.all([
+      ownerAgent
+        .post('/api/v1/staff')
+        .set(CSRF_HEADER_NAME, CSRF_HEADER_VALUE)
+        .send(payload),
+      ownerAgent
+        .post('/api/v1/staff')
+        .set(CSRF_HEADER_NAME, CSRF_HEADER_VALUE)
+        .send({ ...payload, phone: '9876500998' }),
+    ]);
+
+    const statuses = [res1.status, res2.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([201, 409]);
   });
 
   it('publishes all /api/v1/staff routes in OpenAPI specification', async () => {
