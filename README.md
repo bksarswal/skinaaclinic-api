@@ -131,8 +131,6 @@ curl http://localhost:8080/health
 ## Architectural Decisions
 
 Detailed architectural and technical decisions are documented in [docs/decisions.md](docs/decisions.md).
-<<<<<<< HEAD
-=======
 
 ---
 
@@ -163,4 +161,3 @@ Branch flow: `feat/*`, `fix/*`, `chore/*` (created from `dev`) → `dev` → `st
    git grep -n "index.js'" -- src
    ```
    Then compare the new module with the existing ones by eye. If it looks different, tell Antigravity: "Re-read the Code Style section of AGENTS.md and make this module look exactly like the existing ones."
->>>>>>> dev
