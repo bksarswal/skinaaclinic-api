@@ -106,6 +106,18 @@ Detailed architectural and technical decisions are documented in [docs/decisions
 
 ---
 
+## Branches and environments
+
+Branch flow: `feat/*`, `fix/*`, `chore/*` (created from `dev`) → `dev` → `staging` → `main` via pull requests (merge commit, no squash). Direct pushes to `dev`, `staging`, and `main` are prohibited.
+
+| Branch | Environment | Notes |
+|--------|-------------|-------|
+| `dev` | Integration | Active feature integration; uses its own database, `.env`, and secrets |
+| `staging` | UAT | User acceptance testing with fake/test data only; uses its own database, `.env`, and secrets |
+| `main` | Production | Live production environment; uses its own database, `.env`, and secrets |
+
+---
+
 ## Starting a new project with this template
 
 1. On GitHub click **Use this template** to create the new repository, then clone it. Create the matching repository from the sibling template too (the api and web templates are used together; keep the project name and the branch names the same in both).
