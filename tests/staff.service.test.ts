@@ -92,6 +92,12 @@ describe('StaffService', () => {
       expect(doctor.phone).toBe('+919876543211');
       expect(doctor.mustChangePassword).toBe(true);
       expect((doctor as unknown as Record<string, unknown>)['passwordHash']).toBeUndefined();
+      expect((doctor as unknown as Record<string, unknown>)['concurrencyVersion']).toBeUndefined();
+
+      const listed = await StaffService.list({}, 'OWNER');
+      for (const item of listed.items) {
+        expect(item).not.toHaveProperty('concurrencyVersion');
+      }
 
       const authRecord = await StaffService.findByEmailForAuth('meera@skinaaclinic.com');
       expect(authRecord).not.toBeNull();

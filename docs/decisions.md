@@ -146,3 +146,13 @@ This document records architectural, technical, and operational decisions agreed
   - Refresh tokens are compared against `sessionsValidAfter` using `refresh_tokens.createdAt` (millisecond precision), not JWT `iat` (second precision).
   - Access tokens rely on live DB checks via `StaffService` for `role`, `isActive`, and `deletedAt` on every authenticated request.
 - **Context**: Keeps module boundaries clean (`staff` never imports `auth`), avoids JWT second-truncation edge cases, and guarantees immediate revocation on privilege or status changes.
+
+---
+
+### 18. Sprint 1: Last-Owner Concurrency Guard (`concurrencyVersion`), Token Pinning & Refresh Grace Window
+- **Decision**:
+  - `Staff` includes an internal `concurrencyVersion` (`select: false`, never serialized in API responses) incremented on another active `OWNER` inside `assertNotLastOwner` transactions to trigger MongoDB WiredTiger write conflicts and prevent snapshot-isolation write skew when two `OWNER`s are concurrently deleted, deactivated, or demoted.
+  - Access and refresh JWTs pin `HS256`, use distinct secrets (`JWT_ACCESS_SECRET` vs `JWT_REFRESH_SECRET`), and include an explicit `type` claim (`'access'` vs `'refresh'`).
+  - Refresh rotation enforces a 10-second grace window: replaying a `'ROTATED'` token within 10 seconds returns `401` (`REFRESH_TOKEN_ROTATED`) without revoking the session family; reuse outside the grace window (or of an already-revoked family) revokes the entire family and logs `TOKEN_REUSE_DETECTED`.
+  - `changePassword` revokes all existing sessions for the user and issues a fresh session token pair so the current client stays authenticated with `mustChangePassword: false`.
+- **Context**: Prevents concurrent last-owner lockouts, algorithm/token-type confusion, and false-positive family revocations on concurrent browser tab refreshes.

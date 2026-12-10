@@ -112,8 +112,8 @@ describe('Auth Core (permissions, model, service, middleware)', () => {
     testApp.post('/change-password', authenticate, async (req, res) => {
       const auth = getAuthStaff(res);
       const body = req.body as { currentPassword: string; newPassword: string };
-      await AuthService.changePassword(auth.id, body.currentPassword, body.newPassword);
-      return sendSuccess(res, { statusCode: 200, message: 'Password changed' });
+      const session = await AuthService.changePassword(auth.id, body.currentPassword, body.newPassword);
+      return sendSuccess(res, { statusCode: 200, message: 'Password changed', data: session.user });
     });
 
     // Logout deliberately omits authenticate so it works even with an expired access token.
@@ -232,11 +232,56 @@ describe('Auth Core (permissions, model, service, middleware)', () => {
         code: 'INVALID_CREDENTIALS',
         message: 'Invalid email or password',
       });
+
+      const failureAudits = await AuditLogModel.find({ action: 'AUTH_LOGIN_FAILURE' }).lean();
+      expect(failureAudits.length).toBeGreaterThan(0);
+      const serialized = JSON.stringify(failureAudits);
+      expect(serialized).not.toContain('WrongPassword!');
+      expect(serialized).not.toContain('TempPass123!');
+      for (const audit of failureAudits) {
+        expect(audit.metadata).not.toHaveProperty('password');
+      }
+    });
+
+    it('pins HS256 and rejects cross-token usage (refresh as access and access as refresh)', async () => {
+      const { owner } = await seedStaff();
+      const session = await AuthService.login({
+        email: 'owner@skinaaclinic.com',
+        password: 'OwnerPass123!',
+      });
+
+      // Refresh token rejected as access token
+      expect(() => AuthService.verifyAccessToken(session.refreshToken)).toThrowError(
+        'Invalid access token',
+      );
+
+      // Access token rejected as refresh token
+      await expect(AuthService.refresh(session.accessToken)).rejects.toMatchObject({
+        status: 401,
+        code: 'INVALID_REFRESH_TOKEN',
+      });
+
+      // Access token signed with refresh secret is rejected
+      const crossSigned = jwt.sign(
+        { sub: owner.id, role: 'OWNER', type: 'access' },
+        env.JWT_REFRESH_SECRET,
+        { algorithm: 'HS256', expiresIn: '5m' },
+      );
+      expect(() => AuthService.verifyAccessToken(crossSigned)).toThrowError('Invalid access token');
+
+      // Unsigned alg=none token is rejected
+      const header = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
+      const payload = Buffer.from(
+        JSON.stringify({ sub: owner.id, role: 'OWNER', type: 'access' }),
+      ).toString('base64url');
+      expect(() => AuthService.verifyAccessToken(`${header}.${payload}.`)).toThrowError(
+        'Invalid access token',
+      );
     });
   });
 
-  describe('refresh token rotation, reuse detection, and sessionsValidAfter', () => {
-    it('rotates refresh tokens and revokes entire family on reuse detection', async () => {
+  describe('refresh token rotation, grace window, reuse detection, and sessionsValidAfter', () => {
+    it('allows 10s grace window without revoking family, and revokes family + logs TOKEN_REUSE_DETECTED after 10s', async () => {
       await seedStaff();
 
       const session1 = await AuthService.login({
@@ -247,16 +292,69 @@ describe('Auth Core (permissions, model, service, middleware)', () => {
       const session2 = await AuthService.refresh(session1.refreshToken);
       expect(session2.refreshToken).not.toBe(session1.refreshToken);
 
-      // Replaying already-rotated token1 triggers reuse detection and revokes token2 as well
+      // Within 10s grace window: replaying session1 returns 401, but does NOT revoke session2
+      await expect(AuthService.refresh(session1.refreshToken)).rejects.toMatchObject({
+        status: 401,
+        code: 'REFRESH_TOKEN_ROTATED',
+      });
+
+      const session3 = await AuthService.refresh(session2.refreshToken);
+      expect(session3.refreshToken).not.toBe(session2.refreshToken);
+
+      // Move session1's revokedAt outside the 10s grace window
+      await RefreshTokenModel.updateOne(
+        { tokenHash: hashToken(session1.refreshToken) },
+        { $set: { revokedAt: new Date(Date.now() - 15_000) } },
+      );
+
+      // Reuse after grace window revokes the entire family and logs TOKEN_REUSE_DETECTED
       await expect(AuthService.refresh(session1.refreshToken)).rejects.toMatchObject({
         status: 401,
         code: 'REFRESH_TOKEN_REUSED',
       });
 
-      await expect(AuthService.refresh(session2.refreshToken)).rejects.toMatchObject({
+      await expect(AuthService.refresh(session3.refreshToken)).rejects.toMatchObject({
         status: 401,
         code: 'REFRESH_TOKEN_REUSED',
       });
+
+      const reuseAudit = await AuditLogModel.findOne({
+        action: 'AUTH_TOKEN_REFRESH',
+        status: 'FAILURE',
+      }).lean();
+      expect(reuseAudit?.metadata).toMatchObject({
+        reason: 'TOKEN_REUSE_DETECTED',
+      });
+    });
+
+    it('changePassword revokes other sessions and issues a fresh token pair clearing mustChangePassword', async () => {
+      await seedStaff();
+
+      const deviceA = await AuthService.login({
+        email: 'riya@skinaaclinic.com',
+        password: 'TempPass123!',
+      });
+      const deviceB = await AuthService.login({
+        email: 'riya@skinaaclinic.com',
+        password: 'TempPass123!',
+      });
+      expect(deviceA.user.mustChangePassword).toBe(true);
+
+      const changed = await AuthService.changePassword(
+        deviceA.user.id,
+        'TempPass123!',
+        'MyFreshPass123!',
+      );
+      expect(changed.user.mustChangePassword).toBe(false);
+      expect(changed.accessToken).toBeTruthy();
+      expect(changed.refreshToken).not.toBe(deviceA.refreshToken);
+
+      // Other session (deviceB) and old deviceA token are revoked; fresh token works
+      await expect(AuthService.refresh(deviceB.refreshToken)).rejects.toMatchObject({
+        status: 401,
+      });
+      const refreshedNew = await AuthService.refresh(changed.refreshToken);
+      expect(refreshedNew.user.mustChangePassword).toBe(false);
     });
 
     it('rejects refresh tokens created before sessionsValidAfter (role change)', async () => {
@@ -302,13 +400,27 @@ describe('Auth Core (permissions, model, service, middleware)', () => {
         );
 
         const logArgs = infoSpy.mock.calls[0]?.[0] as { resetLink: string };
-        const rawToken = new URL(logArgs.resetLink).searchParams.get('token')!;
+        const rawToken1 = new URL(logArgs.resetLink).searchParams.get('token')!;
 
-        await AuthService.resetPassword(rawToken, 'BrandNewPass123!');
+        // Create a second pending reset token directly to verify redeeming one invalidates all others
+        const rawToken2 = 'second_pending_reset_token_hex_sample';
+        await PasswordResetTokenModel.create({
+          staffId: receptionist.id,
+          tokenHash: hashToken(rawToken2),
+          expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+        });
 
-        // Reusing single-use token fails
+        await AuthService.resetPassword(rawToken1, 'BrandNewPass123!');
+
+        // Reusing single-use token or any other pending reset token fails
         await expect(
-          AuthService.resetPassword(rawToken, 'AnotherPass123!'),
+          AuthService.resetPassword(rawToken1, 'AnotherPass123!'),
+        ).rejects.toMatchObject({
+          status: 400,
+          code: 'INVALID_RESET_TOKEN',
+        });
+        await expect(
+          AuthService.resetPassword(rawToken2, 'AnotherPass123!'),
         ).rejects.toMatchObject({
           status: 400,
           code: 'INVALID_RESET_TOKEN',

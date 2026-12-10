@@ -21,6 +21,7 @@ import type {
 // Valid bcrypt hash used when email does not exist or account is locked to keep response timing uniform.
 const DUMMY_BCRYPT_HASH = '$2b$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
 const PASSWORD_RESET_TTL_MS = 15 * 60 * 1000;
+const REFRESH_ROTATION_GRACE_WINDOW_MS = 10 * 1000;
 
 function signAccessToken(staffId: string, role: StaffRole): string {
   const payload: AccessTokenPayload = {
@@ -29,6 +30,7 @@ function signAccessToken(staffId: string, role: StaffRole): string {
     type: 'access',
   };
   return jwt.sign(payload, env.JWT_ACCESS_SECRET, {
+    algorithm: 'HS256',
     expiresIn: env.JWT_ACCESS_EXPIRES_IN as jwt.SignOptions['expiresIn'],
   });
 }
@@ -45,6 +47,7 @@ function signRefreshToken(staffId: string, familyId: string): {
     type: 'refresh',
   };
   const token = jwt.sign(payload, env.JWT_REFRESH_SECRET, {
+    algorithm: 'HS256',
     expiresIn: env.JWT_REFRESH_EXPIRES_IN as jwt.SignOptions['expiresIn'],
   });
   const decoded = jwt.decode(token) as jwt.JwtPayload | null;
@@ -64,7 +67,9 @@ function signRefreshToken(staffId: string, familyId: string): {
  */
 export function verifyAccessToken(token: string): AccessTokenPayload {
   try {
-    const decoded = jwt.verify(token, env.JWT_ACCESS_SECRET);
+    const decoded = jwt.verify(token, env.JWT_ACCESS_SECRET, {
+      algorithms: ['HS256'],
+    });
     if (
       typeof decoded !== 'object' ||
       decoded === null ||
@@ -97,7 +102,9 @@ export function verifyAccessToken(token: string): AccessTokenPayload {
 
 function verifyRefreshTokenJwt(token: string): RefreshTokenPayload {
   try {
-    const decoded = jwt.verify(token, env.JWT_REFRESH_SECRET);
+    const decoded = jwt.verify(token, env.JWT_REFRESH_SECRET, {
+      algorithms: ['HS256'],
+    });
     if (
       typeof decoded !== 'object' ||
       decoded === null ||
@@ -317,6 +324,15 @@ export async function refresh(
   }
 
   if (existing.revokedAt !== null || existing.replacedByTokenHash !== null) {
+    const withinGraceWindow =
+      existing.revokedReason === 'ROTATED' &&
+      existing.revokedAt !== null &&
+      Date.now() - existing.revokedAt.getTime() < REFRESH_ROTATION_GRACE_WINDOW_MS;
+
+    if (withinGraceWindow) {
+      throw TryError('Refresh token already rotated', 401, 'REFRESH_TOKEN_ROTATED');
+    }
+
     await revokeTokenFamily(existing.familyId, 'TOKEN_REUSE_DETECTED');
     await AuditService.recordSafe({
       actorId: existing.staffId,
@@ -417,8 +433,7 @@ export async function refresh(
   }
 
   if (reuseRaceDetected) {
-    await revokeTokenFamily(existing.familyId, 'TOKEN_REUSE_DETECTED');
-    throw TryError('Refresh token reuse detected', 401, 'REFRESH_TOKEN_REUSED');
+    throw TryError('Refresh token already rotated', 401, 'REFRESH_TOKEN_ROTATED');
   }
 
   return {
@@ -537,6 +552,16 @@ export async function resetPassword(
         throw TryError('Invalid or expired password reset token', 400, 'INVALID_RESET_TOKEN');
       }
 
+      await PasswordResetTokenModel.updateMany(
+        {
+          staffId: resetDoc.staffId,
+          _id: { $ne: resetDoc._id },
+          usedAt: null,
+        },
+        { $set: { usedAt: new Date() } },
+        { session },
+      );
+
       const staff = await StaffService.setPasswordFromReset(
         resetDoc.staffId.toString(),
         newPassword,
@@ -569,19 +594,46 @@ export async function resetPassword(
 }
 
 /**
- * Changes the authenticated staff member's own password and revokes existing refresh tokens.
+ * Changes the authenticated staff member's own password, revokes all prior sessions,
+ * and issues a fresh session token pair for the current client.
  */
 export async function changePassword(
   staffId: string,
   currentPassword: string,
   newPassword: string,
   context: AuditRequestContext = {},
-): Promise<void> {
+): Promise<AuthSessionResult> {
   await StaffService.changeOwnPassword(staffId, currentPassword, newPassword, context);
+  const staffObjectId = new Types.ObjectId(staffId);
+
   await RefreshTokenModel.updateMany(
-    { staffId: new Types.ObjectId(staffId), revokedAt: null },
+    { staffId: staffObjectId, revokedAt: null },
     { $set: { revokedAt: new Date(), revokedReason: 'PASSWORD_CHANGED' } },
   );
+
+  const staff = await StaffService.findByIdForAuth(staffId);
+  if (!staff) {
+    throw TryError('Authentication failed', 401, 'UNAUTHORIZED');
+  }
+
+  const familyId = generateOpaqueToken(16);
+  const accessToken = signAccessToken(staff.id, staff.role);
+  const refresh = signRefreshToken(staff.id, familyId);
+
+  await RefreshTokenModel.create({
+    staffId: staffObjectId,
+    familyId,
+    tokenHash: refresh.tokenHash,
+    expiresAt: refresh.expiresAt,
+    ip: context.ip ?? null,
+    userAgent: context.userAgent ?? null,
+  });
+
+  return {
+    accessToken,
+    refreshToken: refresh.token,
+    user: toAuthUserProfile(staff),
+  };
 }
 
 /**
