@@ -15,6 +15,7 @@ import { StaffModel } from './staff.model.js';
 import {
   LOCKOUT_DURATION_MS,
   MAX_FAILED_LOGIN_ATTEMPTS,
+  PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
   type AuditRequestContext,
   type CreateLeaveInput,
@@ -57,6 +58,22 @@ function assertPasswordStrength(password: string): void {
       'WEAK_PASSWORD',
     );
   }
+  if (
+    password.length > PASSWORD_MAX_LENGTH ||
+    Buffer.byteLength(password, 'utf8') > PASSWORD_MAX_LENGTH
+  ) {
+    throw TryError(
+      `Password must be at most ${PASSWORD_MAX_LENGTH} characters`,
+      400,
+      'PASSWORD_TOO_LONG',
+    );
+  }
+}
+
+function nextSessionsValidAfter(current?: Date | null): Date {
+  const nowMs = Date.now();
+  const minNextMs = current ? current.getTime() + 1 : nowMs;
+  return new Date(Math.max(nowMs, minNextMs));
 }
 
 function assertCanManageStaff(actorRole: StaffRole): void {
@@ -286,23 +303,34 @@ async function assertNotLastOwner(
     return;
   }
 
+  // Write-lock another surviving OWNER inside the transaction to prevent concurrent write skew.
   if (action === 'demote' || action === 'delete') {
-    const totalOwners = await StaffModel.countDocuments({
-      role: 'OWNER',
-      deletedAt: null,
-    }).session(session);
-    if (totalOwners <= 1) {
+    const otherOwner = await StaffModel.findOneAndUpdate(
+      {
+        _id: { $ne: target._id },
+        role: 'OWNER',
+        deletedAt: null,
+      },
+      { $inc: { concurrencyVersion: 1 } },
+      { session, returnDocument: 'after' },
+    );
+    if (!otherOwner) {
       throw TryError(`Cannot ${action} the last owner`, 409, 'LAST_OWNER_PROTECTED');
     }
   }
 
   if (target.isActive) {
-    const activeOwners = await StaffModel.countDocuments({
-      role: 'OWNER',
-      isActive: true,
-      deletedAt: null,
-    }).session(session);
-    if (activeOwners <= 1) {
+    const otherActiveOwner = await StaffModel.findOneAndUpdate(
+      {
+        _id: { $ne: target._id },
+        role: 'OWNER',
+        isActive: true,
+        deletedAt: null,
+      },
+      { $inc: { concurrencyVersion: 1 } },
+      { session, returnDocument: 'after' },
+    );
+    if (!otherActiveOwner) {
       throw TryError(`Cannot ${action} the last active owner`, 409, 'LAST_OWNER_PROTECTED');
     }
   }
@@ -458,7 +486,7 @@ export async function update(
     }
 
     if (roleChanged || (activeChanged && !existing.isActive)) {
-      existing.sessionsValidAfter = new Date();
+      existing.sessionsValidAfter = nextSessionsValidAfter(existing.sessionsValidAfter);
     }
 
     await existing.save({ session });
@@ -544,7 +572,7 @@ export async function getById(
     return toStaffFullView(doc);
   }
 
-  if (actorRole === 'RECEPTIONIST' || actorRole === 'TELECALLER') {
+  if (actorRole === 'RECEPTIONIST' || actorRole === 'TELECALLER' || actorRole === 'DOCTOR') {
     const doc = await StaffModel.findOne({
       _id: targetId,
       deletedAt: null,
@@ -574,7 +602,8 @@ export async function list(
     actorRole !== 'OWNER' &&
     actorRole !== 'ADMIN' &&
     actorRole !== 'RECEPTIONIST' &&
-    actorRole !== 'TELECALLER'
+    actorRole !== 'TELECALLER' &&
+    actorRole !== 'DOCTOR'
   ) {
     throw TryError('Insufficient permissions to list staff', 403, 'FORBIDDEN');
   }
@@ -682,7 +711,7 @@ export async function softDelete(
     const now = new Date();
     target.deletedAt = now;
     target.isActive = false;
-    target.sessionsValidAfter = now;
+    target.sessionsValidAfter = nextSessionsValidAfter(target.sessionsValidAfter);
     await target.save({ session });
 
     await AuditService.record({
@@ -726,7 +755,7 @@ export async function adminResetPassword(
 
     target.passwordHash = passwordHash;
     target.mustChangePassword = true;
-    target.sessionsValidAfter = new Date();
+    target.sessionsValidAfter = nextSessionsValidAfter(target.sessionsValidAfter);
     target.failedLoginAttempts = 0;
     target.lockUntil = null;
     await target.save({ session });
@@ -1049,7 +1078,8 @@ export async function findByIdForAuth(staffId: string): Promise<StaffFullView | 
 }
 
 /**
- * Internal auth helper: increments failed login counter and applies account lockout when threshold is reached.
+ * Internal auth helper: atomically increments failed login counter, resets expired locks,
+ * and applies account lockout when threshold is reached.
  */
 export async function recordFailedLogin(staffId: string): Promise<{
   failedLoginAttempts: number;
@@ -1057,26 +1087,52 @@ export async function recordFailedLogin(staffId: string): Promise<{
   isLocked: boolean;
 }> {
   const targetId = parseObjectId(staffId, 'staffId');
-  const doc = await StaffModel.findOne({ _id: targetId, deletedAt: null })
-    .select('+failedLoginAttempts +lockUntil');
+  const now = new Date();
 
-  if (!doc) {
+  // Reset expired lockout counter before incrementing so a user isn't re-locked on the first retry.
+  await StaffModel.updateOne(
+    {
+      _id: targetId,
+      deletedAt: null,
+      lockUntil: { $ne: null, $lte: now },
+    },
+    {
+      $set: {
+        failedLoginAttempts: 0,
+        lockUntil: null,
+      },
+    },
+  );
+
+  const updated = await StaffModel.findOneAndUpdate(
+    { _id: targetId, deletedAt: null },
+    { $inc: { failedLoginAttempts: 1 } },
+    { returnDocument: 'after' },
+  ).select('+failedLoginAttempts +lockUntil');
+
+  if (!updated) {
     throw TryError('Staff member not found', 404, 'STAFF_NOT_FOUND');
   }
 
-  const now = new Date();
-  const lockExpired = doc.lockUntil !== null && doc.lockUntil.getTime() <= now.getTime();
-  const nextAttempts = lockExpired ? 1 : (doc.failedLoginAttempts ?? 0) + 1;
-  const shouldLock = nextAttempts >= MAX_FAILED_LOGIN_ATTEMPTS;
-  const nextLockUntil = shouldLock ? new Date(now.getTime() + LOCKOUT_DURATION_MS) : null;
+  const attempts = updated.failedLoginAttempts ?? 0;
+  let lockUntil = updated.lockUntil ?? null;
+  const shouldLock = attempts >= MAX_FAILED_LOGIN_ATTEMPTS;
 
-  doc.failedLoginAttempts = nextAttempts;
-  doc.lockUntil = nextLockUntil;
-  await doc.save();
+  if (shouldLock && (lockUntil === null || lockUntil.getTime() <= now.getTime())) {
+    lockUntil = new Date(now.getTime() + LOCKOUT_DURATION_MS);
+    await StaffModel.updateOne(
+      {
+        _id: targetId,
+        deletedAt: null,
+        failedLoginAttempts: { $gte: MAX_FAILED_LOGIN_ATTEMPTS },
+      },
+      { $set: { lockUntil } },
+    );
+  }
 
   return {
-    failedLoginAttempts: nextAttempts,
-    lockUntil: nextLockUntil,
+    failedLoginAttempts: attempts,
+    lockUntil,
     isLocked: shouldLock,
   };
 }
@@ -1133,7 +1189,7 @@ export async function changeOwnPassword(
 
     doc.passwordHash = await bcrypt.hash(newPassword, env.BCRYPT_SALT_ROUNDS);
     doc.mustChangePassword = false;
-    doc.sessionsValidAfter = new Date();
+    doc.sessionsValidAfter = nextSessionsValidAfter(doc.sessionsValidAfter);
     doc.failedLoginAttempts = 0;
     doc.lockUntil = null;
     await doc.save({ session });
@@ -1173,7 +1229,7 @@ export async function setPasswordFromReset(
 
   doc.passwordHash = passwordHash;
   doc.mustChangePassword = false;
-  doc.sessionsValidAfter = new Date();
+  doc.sessionsValidAfter = nextSessionsValidAfter(doc.sessionsValidAfter);
   doc.failedLoginAttempts = 0;
   doc.lockUntil = null;
   await doc.save({ session });

@@ -103,8 +103,9 @@ This document records architectural, technical, and operational decisions agreed
   - `doctorProfile` is required when `role === 'DOCTOR'` and optional for `OWNER` / `ADMIN`; having a `doctorProfile` identifies a practicing doctor.
   - Role hierarchy: only `OWNER` can create, update, deactivate, delete, or reset passwords for `OWNER` / `ADMIN` accounts; `ADMIN` manages `RECEPTIONIST`, `DOCTOR`, `TELECALLER`, and `ACCOUNTANT` and cannot assign `OWNER` or `ADMIN`. The last active `OWNER` can never be deleted, deactivated, or demoted.
   - `employeeCode` is omitted for now.
-  - Staff list visibility: `OWNER` and `ADMIN` receive full staff fields; `RECEPTIONIST` and `TELECALLER` receive practicing doctors only with limited fields (`name`, `specialization`, `shifts`); `ACCOUNTANT` has no staff access in Sprint 1 (deferred to Sprint 5).
+  - Staff list visibility: `OWNER` and `ADMIN` receive full staff fields; `RECEPTIONIST`, `TELECALLER`, and `DOCTOR` receive practicing doctors only with limited fields (`name`, `specialization`, `shifts`); `ACCOUNTANT` has no staff access in Sprint 1 (deferred to Sprint 5).
   - Soft delete sets `deletedAt`; unique indexes on `email` and `phone` are partial unique indexes (`deletedAt: null`) so email/phone can be reused after soft delete.
+  - Password length is enforced between 8 and 72 characters (matching bcrypt's 72-byte limit).
 - **Context**: Enforces least privilege at the API layer and avoids permanent lockouts or reuse blockers on staff turnover.
 
 ---
@@ -140,5 +141,8 @@ This document records architectural, technical, and operational decisions agreed
 ---
 
 ### 17. Sprint 1: Staff `sessionsValidAfter` Session Invalidation Boundary
-- **Decision**: `Staff` stores `sessionsValidAfter: Date` (defaulting to creation time). `StaffService` updates `sessionsValidAfter = new Date()` inside the transaction on role change, deactivation, soft delete, own password change, and admin password reset. `Staff` has no dependency on `auth`; `auth` rejects refresh tokens issued before `sessionsValidAfter`.
-- **Context**: Keeps module boundaries clean (`staff` never imports `auth`) while guaranteeing immediate session revocation on privilege or credential changes.
+- **Decision**:
+  - `Staff` stores `sessionsValidAfter: Date` (defaulting to creation time). `StaffService` updates `sessionsValidAfter` inside the transaction on role change, deactivation, soft delete, own password change, and admin password reset. `Staff` has no dependency on `auth`.
+  - Refresh tokens are compared against `sessionsValidAfter` using `refresh_tokens.createdAt` (millisecond precision), not JWT `iat` (second precision).
+  - Access tokens rely on live DB checks via `StaffService` for `role`, `isActive`, and `deletedAt` on every authenticated request.
+- **Context**: Keeps module boundaries clean (`staff` never imports `auth`), avoids JWT second-truncation edge cases, and guarantees immediate revocation on privilege or status changes.

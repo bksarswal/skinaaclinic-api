@@ -144,6 +144,19 @@ describe('StaffService', () => {
           actor,
         ),
       ).rejects.toMatchObject({ status: 400, code: 'WEAK_PASSWORD' });
+
+      await expect(
+        StaffService.create(
+          {
+            fullName: 'Long Pass',
+            email: 'rec3@skinaaclinic.com',
+            phone: '9876543215',
+            temporaryPassword: 'a'.repeat(73),
+            role: 'RECEPTIONIST',
+          },
+          actor,
+        ),
+      ).rejects.toMatchObject({ status: 400, code: 'PASSWORD_TOO_LONG' });
     });
 
     it('blocks duplicate email/phone for active staff and allows reuse after soft delete', async () => {
@@ -203,6 +216,38 @@ describe('StaffService', () => {
       expect(reused.email).toBe('riya@skinaaclinic.com');
       expect(reused.phone).toBe('+919876500001');
     });
+
+    it('returns 409 when updating email or phone to an existing active staff member', async () => {
+      const { actor } = await seedOwner();
+      const first = await StaffService.create(
+        {
+          fullName: 'Staff One',
+          email: 'one@skinaaclinic.com',
+          phone: '9876500003',
+          temporaryPassword: 'TempPass123!',
+          role: 'RECEPTIONIST',
+        },
+        actor,
+      );
+      const second = await StaffService.create(
+        {
+          fullName: 'Staff Two',
+          email: 'two@skinaaclinic.com',
+          phone: '9876500004',
+          temporaryPassword: 'TempPass123!',
+          role: 'TELECALLER',
+        },
+        actor,
+      );
+
+      await expect(
+        StaffService.update(second.id, { email: first.email }, actor),
+      ).rejects.toMatchObject({ status: 409, code: 'DUPLICATE_EMAIL' });
+
+      await expect(
+        StaffService.update(second.id, { phone: first.phone }, actor),
+      ).rejects.toMatchObject({ status: 409, code: 'DUPLICATE_PHONE' });
+    });
   });
 
   describe('role hierarchy, self-delete guard, and last-OWNER guard', () => {
@@ -238,8 +283,23 @@ describe('StaffService', () => {
         StaffService.update(owner.id, { fullName: 'Hacked Owner' }, adminActor),
       ).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
 
+      const admin2 = await StaffService.create(
+        {
+          fullName: 'Second Admin',
+          email: 'admin2@skinaaclinic.com',
+          phone: '9876500013',
+          temporaryPassword: 'AdminPass123!',
+          role: 'ADMIN',
+        },
+        ownerActor,
+      );
+
       await expect(
         StaffService.adminResetPassword(owner.id, 'NewPass123!', adminActor),
+      ).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+
+      await expect(
+        StaffService.adminResetPassword(admin2.id, 'NewPass123!', adminActor),
       ).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
 
       const telecaller = await StaffService.create(
@@ -256,6 +316,17 @@ describe('StaffService', () => {
       await expect(
         StaffService.update(telecaller.id, { role: 'ADMIN' }, adminActor),
       ).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+
+      await expect(
+        StaffService.update(telecaller.id, { role: 'OWNER' }, adminActor),
+      ).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+
+      await expect(
+        StaffService.update(admin2.id, { role: 'TELECALLER' }, adminActor),
+      ).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+
+      const promoted = await StaffService.update(telecaller.id, { role: 'ADMIN' }, ownerActor);
+      expect(promoted.role).toBe('ADMIN');
     });
 
     it('blocks self-delete and protects the last active OWNER from demotion, deactivation, or deletion', async () => {
@@ -292,6 +363,43 @@ describe('StaffService', () => {
       await expect(
         StaffService.update(secondOwner.id, { role: 'ADMIN' }, secondActor),
       ).rejects.toMatchObject({ status: 409, code: 'LAST_OWNER_PROTECTED' });
+    });
+
+    it('prevents concurrent softDelete of two remaining OWNERs from leaving zero OWNERs', async () => {
+      const { owner: owner1, actor: actor1 } = await seedOwner();
+      const owner2 = await StaffService.create(
+        {
+          fullName: 'Second Owner',
+          email: 'owner2@skinaaclinic.com',
+          phone: '9876500021',
+          temporaryPassword: 'OwnerPass123!',
+          role: 'OWNER',
+        },
+        actor1,
+      );
+      const actor2: StaffActor = { id: owner2.id, role: 'OWNER' };
+
+      const results = await Promise.allSettled([
+        StaffService.softDelete(owner1.id, actor2),
+        StaffService.softDelete(owner2.id, actor1),
+      ]);
+
+      const fulfilled = results.filter((r) => r.status === 'fulfilled');
+      const rejected = results.filter((r) => r.status === 'rejected');
+
+      expect(fulfilled).toHaveLength(1);
+      expect(rejected).toHaveLength(1);
+      expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({
+        status: 409,
+        code: 'LAST_OWNER_PROTECTED',
+      });
+
+      const remainingOwners = await StaffModel.countDocuments({
+        role: 'OWNER',
+        isActive: true,
+        deletedAt: null,
+      });
+      expect(remainingOwners).toBe(1);
     });
   });
 
@@ -400,10 +508,15 @@ describe('StaffService', () => {
         status: 403,
         code: 'FORBIDDEN',
       });
-      await expect(StaffService.list({}, 'DOCTOR')).rejects.toMatchObject({
-        status: 403,
-        code: 'FORBIDDEN',
-      });
+
+      const doctorList = await StaffService.list({}, 'DOCTOR');
+      expect(doctorList.items).toHaveLength(2);
+      expect(Object.keys(doctorList.items[0]!).sort()).toEqual([
+        'fullName',
+        'id',
+        'shifts',
+        'specialization',
+      ]);
     });
   });
 
@@ -442,9 +555,15 @@ describe('StaffService', () => {
 
       const afterDeactivate = await StaffService.update(doc.id, { isActive: false }, actor);
       expect(afterDeactivate.sessionsValidAfter.getTime()).toBeGreaterThan(t2);
+
+      const t3 = afterDeactivate.sessionsValidAfter.getTime();
+      await StaffService.softDelete(doc.id, actor);
+      const deletedDoc = await StaffModel.findById(doc.id).lean();
+      expect(deletedDoc?.deletedAt).toBeInstanceOf(Date);
+      expect(deletedDoc?.sessionsValidAfter.getTime()).toBeGreaterThan(t3);
     });
 
-    it('tracks failed login attempts, locks on 5th attempt, and resets on successful login', async () => {
+    it('tracks failed login attempts, locks on 5th attempt, resets after lock expiry, and resets on login', async () => {
       const { actor } = await seedOwner();
       const staff = await StaffService.create(
         {
@@ -468,6 +587,16 @@ describe('StaffService', () => {
       expect(locked.failedLoginAttempts).toBe(5);
       expect(locked.isLocked).toBe(true);
       expect(locked.lockUntil).toBeInstanceOf(Date);
+
+      // Simulate lock expiry: next failed login resets counter to 1 instead of staying locked
+      await StaffModel.updateOne(
+        { _id: staff.id },
+        { $set: { lockUntil: new Date(Date.now() - 1000) } },
+      );
+      const afterExpiry = await StaffService.recordFailedLogin(staff.id);
+      expect(afterExpiry.failedLoginAttempts).toBe(1);
+      expect(afterExpiry.isLocked).toBe(false);
+      expect(afterExpiry.lockUntil).toBeNull();
 
       await StaffService.recordSuccessfulLogin(staff.id);
       const authRec = await StaffService.findByEmailForAuth('priya@skinaaclinic.com');

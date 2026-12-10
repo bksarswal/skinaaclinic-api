@@ -15,6 +15,7 @@ export const LEAVE_STATUSES = ['APPROVED', 'CANCELLED'] as const;
 export type LeaveStatus = (typeof LEAVE_STATUSES)[number];
 
 export const PASSWORD_MIN_LENGTH = 8;
+export const PASSWORD_MAX_LENGTH = 72;
 export const MAX_FAILED_LOGIN_ATTEMPTS = 5;
 export const LOCKOUT_DURATION_MS = 15 * 60 * 1000;
 
@@ -48,6 +49,7 @@ export interface StaffDocumentFields {
   shifts: StaffShift[];
   createdBy: Types.ObjectId | null;
   deletedAt: Date | null;
+  concurrencyVersion?: number;
   createdAt: Date;
   updatedAt: Date;
 }

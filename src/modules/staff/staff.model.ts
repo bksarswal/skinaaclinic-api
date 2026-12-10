@@ -135,6 +135,11 @@ const staffSchema = new Schema<StaffDocumentFields>(
       type: Date,
       default: null,
     },
+    concurrencyVersion: {
+      type: Number,
+      default: 0,
+      select: false,
+    },
   },
   {
     collection: 'staff',
