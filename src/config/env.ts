@@ -27,6 +27,8 @@ export const envSchema = z.object({
 
   CLIENT_URL: z.string().url('CLIENT_URL must be a valid URL'),
 
+  COOKIE_SAMESITE: z.enum(['lax', 'strict', 'none']).default('lax'),
+
   BCRYPT_SALT_ROUNDS: z.coerce
     .number()
     .int()
@@ -37,6 +39,40 @@ export const envSchema = z.object({
   LOG_LEVEL: z
     .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
     .default('info'),
+
+  // Express 'trust proxy' setting: false (default), true, hop count (e.g. 1), or IP/subnet string.
+  TRUST_PROXY: z
+    .string()
+    .trim()
+    .optional()
+    .default('false')
+    .transform((val): boolean | number | string => {
+      const lower = val.toLowerCase();
+      if (lower === '' || lower === 'false' || lower === '0') {
+        return false;
+      }
+      if (lower === 'true') {
+        return true;
+      }
+      if (/^\d+$/.test(val)) {
+        return Number(val);
+      }
+      return val;
+    }),
+
+  // Optional seed variables used only by src/scripts/seed-owner.ts; server startup does not require them.
+  SEED_OWNER_NAME: z.string().trim().optional(),
+  SEED_OWNER_EMAIL: z.string().trim().optional(),
+  SEED_OWNER_PHONE: z.string().trim().optional(),
+  SEED_OWNER_PASSWORD: z.string().optional(),
+}).superRefine((data, ctx) => {
+  if (data.NODE_ENV === 'production' && data.COOKIE_SAMESITE === 'none') {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['COOKIE_SAMESITE'],
+      message: 'COOKIE_SAMESITE=none is not supported in Phase 1 production',
+    });
+  }
 });
 
 export type Env = z.infer<typeof envSchema>;

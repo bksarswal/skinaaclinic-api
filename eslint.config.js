@@ -17,7 +17,7 @@ export default tseslint.config(
       },
       parserOptions: {
         projectService: {
-          allowDefaultProject: ['tests/*.ts', '*.js', 'vitest.config.ts'],
+          allowDefaultProject: ['*.js', 'vitest.config.ts'],
         },
         tsconfigRootDir: import.meta.dirname,
       },
@@ -34,6 +34,16 @@ export default tseslint.config(
         },
       ],
       'no-unused-vars': 'off',
+    },
+  },
+  {
+    files: ['tests/**/*.ts'],
+    languageOptions: {
+      parserOptions: {
+        projectService: false,
+        project: './tsconfig.test.json',
+        tsconfigRootDir: import.meta.dirname,
+      },
     },
   },
 );

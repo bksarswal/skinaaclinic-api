@@ -22,7 +22,25 @@ describe('parseEnv', () => {
     expect(parsed.MONGODB_URI).toBe('mongodb://localhost:27017/app-test');
     expect(parsed.CLIENT_URL).toBe('http://localhost:3000');
     expect(parsed.BCRYPT_SALT_ROUNDS).toBe(12);
+    expect(parsed.TRUST_PROXY).toBe(false);
+    expect(parsed.COOKIE_SAMESITE).toBe('lax');
     expect(Object.isFrozen(parsed)).toBe(true);
+  });
+
+  it('parses COOKIE_SAMESITE options and rejects none in production', () => {
+    expect(parseEnv({ ...validConfig, COOKIE_SAMESITE: 'strict' }).COOKIE_SAMESITE).toBe('strict');
+    expect(parseEnv({ ...validConfig, COOKIE_SAMESITE: 'none' }).COOKIE_SAMESITE).toBe('none');
+    expect(() =>
+      parseEnv({ ...validConfig, NODE_ENV: 'production', COOKIE_SAMESITE: 'none' }),
+    ).toThrowError(/COOKIE_SAMESITE=none is not supported in Phase 1 production/);
+  });
+
+  it('parses TRUST_PROXY variants (false, true, hop count, subnet string)', () => {
+    expect(parseEnv({ ...validConfig, TRUST_PROXY: 'false' }).TRUST_PROXY).toBe(false);
+    expect(parseEnv({ ...validConfig, TRUST_PROXY: '0' }).TRUST_PROXY).toBe(false);
+    expect(parseEnv({ ...validConfig, TRUST_PROXY: 'true' }).TRUST_PROXY).toBe(true);
+    expect(parseEnv({ ...validConfig, TRUST_PROXY: '1' }).TRUST_PROXY).toBe(1);
+    expect(parseEnv({ ...validConfig, TRUST_PROXY: 'loopback' }).TRUST_PROXY).toBe('loopback');
   });
 
   it('throws an error listing missing required variables', () => {

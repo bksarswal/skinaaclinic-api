@@ -12,12 +12,19 @@ extendZodWithOpenApi(z);
 
 export const openApiRegistry = new OpenAPIRegistry();
 
-// Register JWT Bearer Security Scheme
+// Register JWT Bearer & Cookie Security Schemes
 openApiRegistry.registerComponent('securitySchemes', 'bearerAuth', {
   type: 'http',
   scheme: 'bearer',
   bearerFormat: 'JWT',
   description: 'JWT Bearer token for API authentication',
+});
+
+openApiRegistry.registerComponent('securitySchemes', 'cookieAuth', {
+  type: 'apiKey',
+  in: 'cookie',
+  name: 'accessToken',
+  description: 'httpOnly accessToken cookie set on login/refresh',
 });
 
 // Standard Success Response Component
