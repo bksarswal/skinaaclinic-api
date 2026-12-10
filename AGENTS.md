@@ -8,6 +8,7 @@ Project spec: `docs/master-prompt.md`. This directory contains the BACKEND only.
 - For a new sprint, give the plan first (architecture, schema, APIs, user stories, task order). Write no code until I approve.
 - If a requirement is unclear or a decision is risky, ask before assuming.
 - Never commit secrets. Only `.env.example` is committed.
+- Create feature branches from dev. Never push to dev, staging or main; open a pull request. Branch flow: feat/fix/chore -> dev -> staging -> main.
 
 ---
 

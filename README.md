@@ -131,3 +131,36 @@ curl http://localhost:8080/health
 ## Architectural Decisions
 
 Detailed architectural and technical decisions are documented in [docs/decisions.md](docs/decisions.md).
+<<<<<<< HEAD
+=======
+
+---
+
+## Branches and environments
+
+Branch flow: `feat/*`, `fix/*`, `chore/*` (created from `dev`) → `dev` → `staging` → `main` via pull requests (merge commit, no squash). Direct pushes to `dev`, `staging`, and `main` are prohibited.
+
+| Branch | Environment | Notes |
+|--------|-------------|-------|
+| `dev` | Integration | Active feature integration; uses its own database, `.env`, and secrets |
+| `staging` | UAT | User acceptance testing with fake/test data only; uses its own database, `.env`, and secrets |
+| `main` | Production | Live production environment; uses its own database, `.env`, and secrets |
+
+---
+
+## Starting a new project with this template
+
+1. On GitHub click **Use this template** to create the new repository, then clone it. Create the matching repository from the sibling template too (the api and web templates are used together; keep the project name and the branch names the same in both).
+2. Copy `.env.example` to `.env` and fill in real values. Never commit `.env`.
+3. Rename the project: the `name` in `package.json` and the title in this README.
+4. Run `npm ci`.
+5. Fill in Part B of `docs/master-prompt.md` (project vision, stack, principles, roadmap). Use the same sprint numbers and module names as the sibling repo's `docs/master-prompt.md`.
+6. Paste Part C of `docs/master-prompt.md` as the first message to Antigravity, opened in this repo.
+7. After the first module is built, run these in this repo; each must print nothing:
+   ```bash
+   git grep -n -E "\} (catch|else|finally)" -- src
+   git grep -n -E " +$" -- src
+   git grep -n "index.js'" -- src
+   ```
+   Then compare the new module with the existing ones by eye. If it looks different, tell Antigravity: "Re-read the Code Style section of AGENTS.md and make this module look exactly like the existing ones."
+>>>>>>> dev
