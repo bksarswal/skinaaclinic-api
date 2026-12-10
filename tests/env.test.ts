@@ -27,9 +27,12 @@ describe('parseEnv', () => {
     expect(Object.isFrozen(parsed)).toBe(true);
   });
 
-  it('parses COOKIE_SAMESITE options', () => {
+  it('parses COOKIE_SAMESITE options and rejects none in production', () => {
     expect(parseEnv({ ...validConfig, COOKIE_SAMESITE: 'strict' }).COOKIE_SAMESITE).toBe('strict');
     expect(parseEnv({ ...validConfig, COOKIE_SAMESITE: 'none' }).COOKIE_SAMESITE).toBe('none');
+    expect(() =>
+      parseEnv({ ...validConfig, NODE_ENV: 'production', COOKIE_SAMESITE: 'none' }),
+    ).toThrowError(/COOKIE_SAMESITE=none is not supported in Phase 1 production/);
   });
 
   it('parses TRUST_PROXY variants (false, true, hop count, subnet string)', () => {

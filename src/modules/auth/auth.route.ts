@@ -1,6 +1,10 @@
 import { Router } from 'express';
 import { openApiRegistry } from '../../config/openapi.js';
-import { authRateLimiter } from '../../utils/rateLimit.js';
+import {
+  loginRateLimiter,
+  passwordRecoveryRateLimiter,
+  refreshRateLimiter,
+} from '../../utils/rateLimit.js';
 import { validate } from '../../utils/validate.js';
 import * as AuthController from './auth.controller.js';
 import { authenticate } from './auth.middleware.js';
@@ -61,7 +65,7 @@ openApiRegistry.registerPath({
 
 AuthRouter.post(
   '/login',
-  authRateLimiter,
+  loginRateLimiter,
   validate({ body: loginBodySchema }),
   AuthController.login,
 );
@@ -100,7 +104,7 @@ openApiRegistry.registerPath({
   },
 });
 
-AuthRouter.post('/refresh', authRateLimiter, AuthController.refresh);
+AuthRouter.post('/refresh', refreshRateLimiter, AuthController.refresh);
 
 openApiRegistry.registerPath({
   method: 'post',
@@ -159,7 +163,7 @@ openApiRegistry.registerPath({
 
 AuthRouter.post(
   '/forgot-password',
-  authRateLimiter,
+  passwordRecoveryRateLimiter,
   validate({ body: forgotPasswordBodySchema }),
   AuthController.forgotPassword,
 );
@@ -209,7 +213,7 @@ openApiRegistry.registerPath({
 
 AuthRouter.post(
   '/reset-password',
-  authRateLimiter,
+  passwordRecoveryRateLimiter,
   validate({ body: resetPasswordBodySchema }),
   AuthController.resetPassword,
 );

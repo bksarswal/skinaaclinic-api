@@ -59,6 +59,14 @@ export const envSchema = z.object({
       }
       return val;
     }),
+}).superRefine((data, ctx) => {
+  if (data.NODE_ENV === 'production' && data.COOKIE_SAMESITE === 'none') {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['COOKIE_SAMESITE'],
+      message: 'COOKIE_SAMESITE=none is not supported in Phase 1 production',
+    });
+  }
 });
 
 export type Env = z.infer<typeof envSchema>;

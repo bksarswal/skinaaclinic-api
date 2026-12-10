@@ -13,6 +13,7 @@ import {
 import { StaffModel } from '../src/modules/staff/staff.model.js';
 import * as StaffService from '../src/modules/staff/staff.service.js';
 import { hashToken } from '../src/utils/crypto.js';
+import { CSRF_HEADER_NAME, CSRF_HEADER_VALUE } from '../src/utils/csrf.js';
 import { logger } from '../src/utils/logger.js';
 
 function getSetCookies(headers: Record<string, unknown>): string[] {
@@ -98,20 +99,33 @@ describe('Auth API Integration (/api/v1/auth)', () => {
     expect(accessCookieHeader).toContain('HttpOnly');
     expect(accessCookieHeader).toContain('Path=/');
     expect(accessCookieHeader).toContain('SameSite=Lax');
+    expect(accessCookieHeader).toContain('Max-Age=900');
     expect(refreshCookieHeader).toContain('HttpOnly');
     expect(refreshCookieHeader).toContain('Path=/api/v1/auth');
     expect(refreshCookieHeader).toContain('SameSite=Lax');
+    expect(refreshCookieHeader).toContain('Max-Age=604800');
 
     const initialRefreshValue = extractCookieValue(loginCookies, 'refreshToken');
 
-    // 2. /me works while mustChangePassword is true
+    // 2. /me works while mustChangePassword is true and leaks no internal fields
     const meRes = await agent.get('/api/v1/auth/me');
     expect(meRes.status).toBe(200);
     expect(meRes.body.data.user.mustChangePassword).toBe(true);
+    expect(meRes.body.data.user).not.toHaveProperty('passwordHash');
+    expect(meRes.body.data.user).not.toHaveProperty('failedLoginAttempts');
+    expect(meRes.body.data.user).not.toHaveProperty('lockUntil');
+    expect(meRes.body.data.user).not.toHaveProperty('concurrencyVersion');
 
-    // 3. /change-password clears mustChangePassword and rotates cookies
+    // 3. /change-password requires CSRF header, clears mustChangePassword, and rotates cookies
+    const csrfBlocked = await agent
+      .post('/api/v1/auth/change-password')
+      .send({ currentPassword: 'TempOwner123!', newPassword: 'FinalOwner123!' });
+    expect(csrfBlocked.status).toBe(403);
+    expect(csrfBlocked.body.code).toBe('CSRF_VALIDATION_FAILED');
+
     const changeRes = await agent
       .post('/api/v1/auth/change-password')
+      .set(CSRF_HEADER_NAME, CSRF_HEADER_VALUE)
       .send({ currentPassword: 'TempOwner123!', newPassword: 'FinalOwner123!' });
     expect(changeRes.status).toBe(200);
     expect(changeRes.body.data.user.mustChangePassword).toBe(false);
@@ -124,7 +138,9 @@ describe('Auth API Integration (/api/v1/auth)', () => {
     expect(afterChangeRefresh).not.toBe(initialRefreshValue);
 
     // 4. /refresh rotates refresh token and rejects old refresh token
-    const refreshRes = await agent.post('/api/v1/auth/refresh');
+    const refreshRes = await agent
+      .post('/api/v1/auth/refresh')
+      .set(CSRF_HEADER_NAME, CSRF_HEADER_VALUE);
     expect(refreshRes.status).toBe(200);
     expect(refreshRes.body.data.user.email).toBe('owner@skinaaclinic.com');
     expect(refreshRes.body.data).not.toHaveProperty('accessToken');
@@ -138,11 +154,12 @@ describe('Auth API Integration (/api/v1/auth)', () => {
 
     const oldRefreshRes = await request(app)
       .post('/api/v1/auth/refresh')
+      .set(CSRF_HEADER_NAME, CSRF_HEADER_VALUE)
       .set('Cookie', [`refreshToken=${afterChangeRefresh}`]);
     expect(oldRefreshRes.status).toBe(401);
     expect(oldRefreshRes.body.success).toBe(false);
 
-    // 5. /logout works even if accessToken is expired and clears both cookies
+    // 5. /logout works even if accessToken is expired and clears both cookies with matching options
     const expiredAccess = jwt.sign(
       { sub: loginRes.body.data.user.id as string, role: 'OWNER', type: 'access' },
       env.JWT_ACCESS_SECRET,
@@ -151,6 +168,7 @@ describe('Auth API Integration (/api/v1/auth)', () => {
 
     const logoutRes = await request(app)
       .post('/api/v1/auth/logout')
+      .set(CSRF_HEADER_NAME, CSRF_HEADER_VALUE)
       .set('Cookie', [
         `accessToken=${expiredAccess}`,
         `refreshToken=${rotatedRefreshValue}`,
@@ -165,13 +183,18 @@ describe('Auth API Integration (/api/v1/auth)', () => {
     const clearedAccess = clearedCookies.find((c) => c.startsWith('accessToken='))!;
     const clearedRefresh = clearedCookies.find((c) => c.startsWith('refreshToken='))!;
     expect(clearedAccess).toContain('Path=/');
+    expect(clearedAccess).toContain('HttpOnly');
+    expect(clearedAccess).toContain('SameSite=Lax');
     expect(clearedAccess).toMatch(/Expires=Thu, 01 Jan 1970|Max-Age=0/);
     expect(clearedRefresh).toContain('Path=/api/v1/auth');
+    expect(clearedRefresh).toContain('HttpOnly');
+    expect(clearedRefresh).toContain('SameSite=Lax');
     expect(clearedRefresh).toMatch(/Expires=Thu, 01 Jan 1970|Max-Age=0/);
 
     // Subsequent refresh with revoked token fails
     const postLogoutRefresh = await request(app)
       .post('/api/v1/auth/refresh')
+      .set(CSRF_HEADER_NAME, CSRF_HEADER_VALUE)
       .set('Cookie', [`refreshToken=${rotatedRefreshValue}`]);
     expect(postLogoutRefresh.status).toBe(401);
   });
@@ -191,6 +214,14 @@ describe('Auth API Integration (/api/v1/auth)', () => {
       expect(prodCookies.find((c) => c.startsWith('accessToken='))).toContain('Secure');
       expect(prodCookies.find((c) => c.startsWith('refreshToken='))).toContain('Secure');
 
+      const prodLogout = await request(app)
+        .post('/api/v1/auth/logout')
+        .set(CSRF_HEADER_NAME, CSRF_HEADER_VALUE)
+        .set('Cookie', prodCookies);
+      const prodCleared = getSetCookies(prodLogout.headers);
+      expect(prodCleared.find((c) => c.startsWith('accessToken='))).toContain('Secure');
+      expect(prodCleared.find((c) => c.startsWith('refreshToken='))).toContain('Secure');
+
       process.env['NODE_ENV'] = 'development';
       const forgotRes = await request(app)
         .post('/api/v1/auth/forgot-password')
@@ -206,6 +237,7 @@ describe('Auth API Integration (/api/v1/auth)', () => {
 
       const resetRes = await request(app)
         .post('/api/v1/auth/reset-password')
+        .set(CSRF_HEADER_NAME, CSRF_HEADER_VALUE)
         .send({ token: rawToken, newPassword: 'RecoveredPass123!' });
       expect(resetRes.status).toBe(200);
 
@@ -242,9 +274,42 @@ describe('Auth API Integration (/api/v1/auth)', () => {
     expect(res.body.paths).toHaveProperty('/api/v1/auth/me');
   });
 
-  it('enforces authRateLimiter and returns 429 with standard error shape', async () => {
+  it('enforces exact CLIENT_URL CORS origin with credentials on preflight', async () => {
+    const allowedPreflight = await request(app)
+      .options('/api/v1/auth/login')
+      .set('Origin', env.CLIENT_URL)
+      .set('Access-Control-Request-Method', 'POST')
+      .set('Access-Control-Request-Headers', 'Content-Type, X-Requested-With');
+
+    expect(allowedPreflight.status).toBe(204);
+    expect(allowedPreflight.headers['access-control-allow-origin']).toBe(env.CLIENT_URL);
+    expect(allowedPreflight.headers['access-control-allow-credentials']).toBe('true');
+
+    const disallowedPreflight = await request(app)
+      .options('/api/v1/auth/login')
+      .set('Origin', 'https://evil.example.com')
+      .set('Access-Control-Request-Method', 'POST');
+
+    // Exact CLIENT_URL origin is never reflected from untrusted Origin headers
+    expect(disallowedPreflight.headers['access-control-allow-origin']).toBe(env.CLIENT_URL);
+    expect(disallowedPreflight.headers['access-control-allow-origin']).not.toBe(
+      'https://evil.example.com',
+    );
+  });
+
+  it('enforces loginRateLimiter only on failed logins (skipSuccessfulRequests) and returns 429', async () => {
+    await createOwner();
     process.env['ENABLE_RATE_LIMIT_IN_TEST'] = 'true';
     try {
+      // 22 successful logins from one clinic IP must NOT be blocked
+      for (let i = 0; i < 22; i += 1) {
+        const okRes = await request(app)
+          .post('/api/v1/auth/login')
+          .send({ email: 'owner@skinaaclinic.com', password: 'TempOwner123!' });
+        expect(okRes.status).toBe(200);
+      }
+
+      // 20 failed attempts from the IP succeed with 401; 21st hits 429
       for (let i = 0; i < 20; i += 1) {
         const res = await request(app)
           .post('/api/v1/auth/login')
@@ -258,7 +323,7 @@ describe('Auth API Integration (/api/v1/auth)', () => {
       expect(limitedRes.status).toBe(429);
       expect(limitedRes.body).toEqual({
         success: false,
-        message: 'Too many authentication attempts, please try again later.',
+        message: 'Too many failed login attempts, please try again later.',
         code: 'TOO_MANY_REQUESTS',
       });
     }

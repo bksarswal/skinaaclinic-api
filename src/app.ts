@@ -5,6 +5,7 @@ import cookieParser from 'cookie-parser';
 import { pinoHttp } from 'pino-http';
 import { env } from './config/env.js';
 import { logger } from './utils/logger.js';
+import { requireCustomCsrfHeader } from './utils/csrf.js';
 import { globalLimiter } from './utils/rateLimit.js';
 import HealthRouter from './modules/health/health.route.js';
 import DocsRouter from './modules/docs/docs.route.js';
@@ -42,8 +43,9 @@ app.use(
 app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
 
-// 5. Global rate limiter (generous per IP)
+// 5. Global rate limiter & custom-header CSRF protection
 app.use(globalLimiter);
+app.use(requireCustomCsrfHeader);
 
 // 6. Routes
 app.use(HealthRouter);

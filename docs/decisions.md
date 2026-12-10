@@ -156,3 +156,16 @@ This document records architectural, technical, and operational decisions agreed
   - Refresh rotation enforces a 10-second grace window: replaying a `'ROTATED'` token within 10 seconds returns `401` (`REFRESH_TOKEN_ROTATED`) without revoking the session family; reuse outside the grace window (or of an already-revoked family) revokes the entire family and logs `TOKEN_REUSE_DETECTED`.
   - `changePassword` revokes all existing sessions for the user and issues a fresh session token pair so the current client stays authenticated with `mustChangePassword: false`.
 - **Context**: Prevents concurrent last-owner lockouts, algorithm/token-type confusion, and false-positive family revocations on concurrent browser tab refreshes.
+
+---
+
+### 19. Sprint 1: CSRF Custom Header, SameSite Production Constraint & Clinic IP Rate Limits
+- **Decision**:
+  - All `POST`, `PATCH`, `PUT`, and `DELETE` requests require `X-Requested-With: XMLHttpRequest` (enforced by `requireCustomCsrfHeader` in `src/utils/csrf.ts`), because browsers do not send custom headers on cross-origin HTML `<form>` submissions and CORS blocks arbitrary cross-origin custom headers from unapproved origins.
+  - Only two unauthenticated pre-session routes are exempt:
+    1. `POST /api/v1/auth/login` — establishes a new session rather than acting on an existing victim cookie, and allows direct API/tool login without a prior session.
+    2. `POST /api/v1/auth/forgot-password` — unauthenticated, cookie-less acknowledgement endpoint that reveals no account state.
+  - `POST /api/v1/auth/reset-password` is **not** exempt because it mutates account credentials and invalidates sessions; requiring `X-Requested-With: XMLHttpRequest` blocks cross-site form auto-submission of leaked reset links.
+  - `COOKIE_SAMESITE=none` is **not supported in Phase 1 production** (enforced in `env.ts`), because frontend and API run on same-site origins (`lax` / `strict`).
+  - Auth rate limits account for 10–15 clinic staff sharing one NAT public IP: `loginRateLimiter` allows 20 failed attempts per 15 minutes per IP with `skipSuccessfulRequests: true` (normal logins do not consume the quota); `refreshRateLimiter` allows 120 requests per 15 minutes per IP; `passwordRecoveryRateLimiter` allows 15 requests per 15 minutes per IP.
+- **Context**: Protects cookie-based auth against CSRF without blocking legitimate shared-IP clinic traffic.
