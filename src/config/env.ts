@@ -37,6 +37,26 @@ export const envSchema = z.object({
   LOG_LEVEL: z
     .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
     .default('info'),
+
+  // Express 'trust proxy' setting: false (default), true, hop count (e.g. 1), or IP/subnet string.
+  TRUST_PROXY: z
+    .string()
+    .trim()
+    .optional()
+    .default('false')
+    .transform((val): boolean | number | string => {
+      const lower = val.toLowerCase();
+      if (lower === '' || lower === 'false' || lower === '0') {
+        return false;
+      }
+      if (lower === 'true') {
+        return true;
+      }
+      if (/^\d+$/.test(val)) {
+        return Number(val);
+      }
+      return val;
+    }),
 });
 
 export type Env = z.infer<typeof envSchema>;

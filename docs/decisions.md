@@ -122,3 +122,9 @@ This document records architectural, technical, and operational decisions agreed
   - All Indian mobile numbers are normalized to `+91` + 10 digits (`+91XXXXXXXXXX`) via a shared utility before validation/storage.
   - Automated integration tests run against an in-memory MongoDB replica set (`mongodb-memory-server`) so multi-document transactions and partial unique indexes are tested realistically without external DB dependencies.
 - **Context**: Matches Principle 10 and Data Integrity transaction requirements in `docs/master-prompt.md`.
+
+---
+
+### 15. Sprint 1: Env-Driven Trust Proxy
+- **Decision**: Express `trust proxy` is configured in `app.ts` from `TRUST_PROXY` in `env.ts`, defaulting to `false` (off) and accepting `'false'`, `'true'`, a hop count integer (e.g. `1`), or a proxy IP/subnet string (e.g. `'loopback'`).
+- **Context**: Prevents spoofed `X-Forwarded-For` headers when exposed directly while allowing accurate client IPs for rate limiting and audit logs behind a reverse proxy.

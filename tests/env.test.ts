@@ -22,7 +22,16 @@ describe('parseEnv', () => {
     expect(parsed.MONGODB_URI).toBe('mongodb://localhost:27017/app-test');
     expect(parsed.CLIENT_URL).toBe('http://localhost:3000');
     expect(parsed.BCRYPT_SALT_ROUNDS).toBe(12);
+    expect(parsed.TRUST_PROXY).toBe(false);
     expect(Object.isFrozen(parsed)).toBe(true);
+  });
+
+  it('parses TRUST_PROXY variants (false, true, hop count, subnet string)', () => {
+    expect(parseEnv({ ...validConfig, TRUST_PROXY: 'false' }).TRUST_PROXY).toBe(false);
+    expect(parseEnv({ ...validConfig, TRUST_PROXY: '0' }).TRUST_PROXY).toBe(false);
+    expect(parseEnv({ ...validConfig, TRUST_PROXY: 'true' }).TRUST_PROXY).toBe(true);
+    expect(parseEnv({ ...validConfig, TRUST_PROXY: '1' }).TRUST_PROXY).toBe(1);
+    expect(parseEnv({ ...validConfig, TRUST_PROXY: 'loopback' }).TRUST_PROXY).toBe('loopback');
   });
 
   it('throws an error listing missing required variables', () => {

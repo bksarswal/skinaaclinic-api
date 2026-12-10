@@ -12,6 +12,9 @@ import { errorHandler, notFoundHandler } from './utils/error.js';
 
 const app: Express = express();
 
+// 0. Trust proxy (env-driven, disabled by default)
+app.set('trust proxy', env.TRUST_PROXY);
+
 // 1. Request logging
 app.use(
   pinoHttp({
