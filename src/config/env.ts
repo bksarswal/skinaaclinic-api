@@ -59,6 +59,12 @@ export const envSchema = z.object({
       }
       return val;
     }),
+
+  // Optional seed variables used only by src/scripts/seed-owner.ts; server startup does not require them.
+  SEED_OWNER_NAME: z.string().trim().optional(),
+  SEED_OWNER_EMAIL: z.string().trim().optional(),
+  SEED_OWNER_PHONE: z.string().trim().optional(),
+  SEED_OWNER_PASSWORD: z.string().optional(),
 }).superRefine((data, ctx) => {
   if (data.NODE_ENV === 'production' && data.COOKIE_SAMESITE === 'none') {
     ctx.addIssue({

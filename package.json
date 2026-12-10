@@ -13,6 +13,7 @@
     "dev": "tsx watch src/server.ts",
     "lint": "eslint src tests",
     "lint:fix": "eslint src tests --fix",
+    "seed:owner": "tsx src/scripts/seed-owner.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",

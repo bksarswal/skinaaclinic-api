@@ -5,6 +5,7 @@ export const AUDIT_RESOURCES = ['auth', 'staff', 'leaves', 'audit'] as const;
 export type AuditResource = (typeof AUDIT_RESOURCES)[number];
 
 export const AUDIT_ACTIONS = [
+  'OWNER_SEEDED',
   'AUTH_LOGIN_SUCCESS',
   'AUTH_LOGIN_FAILURE',
   'AUTH_LOGOUT',

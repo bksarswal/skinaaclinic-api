@@ -356,6 +356,81 @@ async function runInTransaction<T>(fn: (session: ClientSession) => Promise<T>): 
 }
 
 /**
+ * Idempotently seeds the initial OWNER account and records OWNER_SEEDED inside a transaction.
+ * If an active OWNER already exists, returns { seeded: false } without modifying data.
+ */
+export async function seedInitialOwner(input: {
+  fullName: string;
+  email: string;
+  phone: string;
+  temporaryPassword: string;
+}): Promise<{ seeded: boolean; owner: StaffFullView }> {
+  assertPasswordStrength(input.temporaryPassword);
+  const email = input.email.trim().toLowerCase();
+  const phone = normalizePhone(input.phone);
+  const passwordHash = await bcrypt.hash(input.temporaryPassword, env.BCRYPT_SALT_ROUNDS);
+
+  return runInTransaction(async (session) => {
+    const existingOwner = await StaffModel.findOne({
+      role: 'OWNER',
+      isActive: true,
+      deletedAt: null,
+    })
+      .session(session)
+      .lean();
+
+    if (existingOwner) {
+      return {
+        seeded: false,
+        owner: toStaffFullView(existingOwner),
+      };
+    }
+
+    const [created] = await StaffModel.create(
+      [
+        {
+          fullName: input.fullName.trim(),
+          email,
+          phone,
+          passwordHash,
+          mustChangePassword: true,
+          role: 'OWNER',
+          isActive: true,
+          sessionsValidAfter: new Date(),
+          doctorProfile: null,
+          shifts: [],
+          createdBy: null,
+          deletedAt: null,
+        },
+      ],
+      { session },
+    );
+
+    if (!created) {
+      throw TryError('Failed to seed initial owner', 500, 'STAFF_CREATE_FAILED');
+    }
+
+    await AuditService.record({
+      actorId: created._id,
+      actorRole: 'OWNER',
+      action: 'OWNER_SEEDED',
+      resource: 'staff',
+      resourceId: created._id.toString(),
+      metadata: {
+        role: 'OWNER',
+        email: created.email,
+      },
+      session,
+    });
+
+    return {
+      seeded: true,
+      owner: toStaffFullView(created),
+    };
+  });
+}
+
+/**
  * Creates a new staff member with an admin-provided temporary password inside a transaction.
  */
 export async function create(

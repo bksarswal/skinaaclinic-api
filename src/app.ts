@@ -11,6 +11,7 @@ import HealthRouter from './modules/health/health.route.js';
 import DocsRouter from './modules/docs/docs.route.js';
 import AuthRouter from './modules/auth/auth.route.js';
 import StaffRouter from './modules/staff/staff.route.js';
+import AuditRouter from './modules/audit/audit.route.js';
 import { errorHandler, notFoundHandler } from './utils/error.js';
 
 const app: Express = express();
@@ -53,6 +54,7 @@ app.use(HealthRouter);
 app.use('/api/v1', DocsRouter);
 app.use('/api/v1/auth', AuthRouter);
 app.use('/api/v1/staff', StaffRouter);
+app.use('/api/v1/audit', AuditRouter);
 
 // 7. Not Found handler
 app.use(notFoundHandler);

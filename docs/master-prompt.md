@@ -157,6 +157,7 @@ Module: `notifications`. Appointment confirmation and reminder, follow-up remind
 
 ### Progress log (Antigravity appends one line per finished sprint or module)
 - Sprint 0: starter repos set up, baseline green.
+- Sprint 1: foundation auth (httpOnly cookies, refresh rotation + 10s grace + reuse detection, custom-header CSRF, live-DB RBAC, password reset/change), staff & leave management (IST dates, split shifts, role hierarchy, soft-delete partial unique indexes), append-only audit logs, and idempotent owner seed complete.
 
 ---
 
