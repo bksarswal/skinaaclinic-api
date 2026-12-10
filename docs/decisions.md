@@ -71,4 +71,10 @@ This document records architectural, technical, and operational decisions agreed
 
 ## Project decisions
 
-_Add every decision approved in this project here, in the same commit as the change._
+### Branching
+- **Decision**:
+  - Branch promotion flow is `feat/*`, `fix/*`, `chore/*` → `dev` → `staging` → `main`.
+  - All feature, fix, and chore branches are created from `dev` (never from `main`).
+  - No direct pushes to `dev`, `staging`, or `main`; all changes enter via pull requests.
+  - Merge method is **merge commit** (no squash) so one commit per task is preserved.
+- **Context**: Keeps environment promotion traceable (`dev` integration → `staging` UAT → `main` production) while preserving task-level commit history.
