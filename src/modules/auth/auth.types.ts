@@ -58,6 +58,8 @@ export interface AuthUserProfile {
 export interface AuthSessionResult {
   accessToken: string;
   refreshToken: string;
+  accessMaxAgeMs: number;
+  refreshMaxAgeMs: number;
   user: AuthUserProfile;
 }
 

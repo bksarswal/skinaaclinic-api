@@ -81,7 +81,7 @@ This document records architectural, technical, and operational decisions agreed
 
 ### 10. Sprint 1: Authentication Cookies, Bearer Support & Logout
 - **Decision**:
-  - Login and refresh issue `accessToken` and `refreshToken` as `httpOnly` cookies (`secure: true` in production, `sameSite: 'lax'`, and `refreshToken` cookie `path` restricted to `/api/v1/auth`).
+  - Login and refresh issue `accessToken` and `refreshToken` as `httpOnly` cookies (`secure: true` in production, `sameSite` configurable via `COOKIE_SAMESITE` defaulting to `'lax'`, and `refreshToken` cookie `path` restricted to `/api/v1/auth`). Tokens are not returned in JSON response bodies.
   - `authenticate` accepts the access token from either the `accessToken` cookie or the `Authorization: Bearer <token>` header.
   - Refresh tokens are stored hashed (SHA-256) in MongoDB and rotated on every `/api/v1/auth/refresh` call.
   - `POST /api/v1/auth/logout` revokes the session using the `refreshToken` (from cookie or body) and clears auth cookies, even when the `accessToken` has expired.

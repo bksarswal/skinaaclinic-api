@@ -30,7 +30,8 @@ export function createRateLimiter({
   };
 
   if (skipInTest) {
-    options.skip = () => env.NODE_ENV === 'test';
+    options.skip = () =>
+      env.NODE_ENV === 'test' && process.env['ENABLE_RATE_LIMIT_IN_TEST'] !== 'true';
   }
 
   return rateLimit(options);

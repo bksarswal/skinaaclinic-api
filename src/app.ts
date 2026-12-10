@@ -8,6 +8,7 @@ import { logger } from './utils/logger.js';
 import { globalLimiter } from './utils/rateLimit.js';
 import HealthRouter from './modules/health/health.route.js';
 import DocsRouter from './modules/docs/docs.route.js';
+import AuthRouter from './modules/auth/auth.route.js';
 import { errorHandler, notFoundHandler } from './utils/error.js';
 
 const app: Express = express();
@@ -46,8 +47,8 @@ app.use(globalLimiter);
 
 // 6. Routes
 app.use(HealthRouter);
-// Future module routers are mounted in app.ts under /api/v1/<name> (e.g. app.use('/api/v1/auth', AuthRouter))
 app.use('/api/v1', DocsRouter);
+app.use('/api/v1/auth', AuthRouter);
 
 // 7. Not Found handler
 app.use(notFoundHandler);

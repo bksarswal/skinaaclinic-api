@@ -23,22 +23,36 @@ const DUMMY_BCRYPT_HASH = '$2b$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZd
 const PASSWORD_RESET_TTL_MS = 15 * 60 * 1000;
 const REFRESH_ROTATION_GRACE_WINDOW_MS = 10 * 1000;
 
-function signAccessToken(staffId: string, role: StaffRole): string {
+function signAccessToken(staffId: string, role: StaffRole): {
+  token: string;
+  maxAgeMs: number;
+} {
   const payload: AccessTokenPayload = {
     sub: staffId,
     role,
     type: 'access',
   };
-  return jwt.sign(payload, env.JWT_ACCESS_SECRET, {
+  const token = jwt.sign(payload, env.JWT_ACCESS_SECRET, {
     algorithm: 'HS256',
     expiresIn: env.JWT_ACCESS_EXPIRES_IN as jwt.SignOptions['expiresIn'],
   });
+  const decoded = jwt.decode(token) as jwt.JwtPayload | null;
+  const iatSeconds = decoded?.iat;
+  const expSeconds = decoded?.exp;
+  if (typeof iatSeconds !== 'number' || typeof expSeconds !== 'number') {
+    throw TryError('Failed to encode access token expiry', 500, 'INTERNAL_SERVER_ERROR');
+  }
+  return {
+    token,
+    maxAgeMs: (expSeconds - iatSeconds) * 1000,
+  };
 }
 
 function signRefreshToken(staffId: string, familyId: string): {
   token: string;
   tokenHash: string;
   expiresAt: Date;
+  maxAgeMs: number;
 } {
   const payload: RefreshTokenPayload = {
     sub: staffId,
@@ -51,14 +65,16 @@ function signRefreshToken(staffId: string, familyId: string): {
     expiresIn: env.JWT_REFRESH_EXPIRES_IN as jwt.SignOptions['expiresIn'],
   });
   const decoded = jwt.decode(token) as jwt.JwtPayload | null;
+  const iatSeconds = decoded?.iat;
   const expSeconds = decoded?.exp;
-  if (typeof expSeconds !== 'number') {
+  if (typeof iatSeconds !== 'number' || typeof expSeconds !== 'number') {
     throw TryError('Failed to encode refresh token expiry', 500, 'INTERNAL_SERVER_ERROR');
   }
   return {
     token,
     tokenHash: hashToken(token),
     expiresAt: new Date(expSeconds * 1000),
+    maxAgeMs: (expSeconds - iatSeconds) * 1000,
   };
 }
 
@@ -252,7 +268,7 @@ export async function login(input: LoginInput): Promise<AuthSessionResult> {
   }
 
   const familyId = generateOpaqueToken(16);
-  const accessToken = signAccessToken(staff.id, staff.role);
+  const access = signAccessToken(staff.id, staff.role);
   const refresh = signRefreshToken(staff.id, familyId);
 
   const session = await mongoose.startSession();
@@ -297,8 +313,10 @@ export async function login(input: LoginInput): Promise<AuthSessionResult> {
   const refreshedStaff = await StaffService.findByIdForAuth(staff.id);
 
   return {
-    accessToken,
+    accessToken: access.token,
     refreshToken: refresh.token,
+    accessMaxAgeMs: access.maxAgeMs,
+    refreshMaxAgeMs: refresh.maxAgeMs,
     user: toAuthUserProfile(refreshedStaff ?? staff),
   };
 }
@@ -369,7 +387,7 @@ export async function refresh(
     throw TryError('Session has been invalidated, please log in again', 401, 'SESSION_INVALIDATED');
   }
 
-  const nextAccessToken = signAccessToken(staff.id, staff.role);
+  const nextAccess = signAccessToken(staff.id, staff.role);
   const nextRefresh = signRefreshToken(staff.id, existing.familyId);
 
   let reuseRaceDetected = false;
@@ -437,8 +455,10 @@ export async function refresh(
   }
 
   return {
-    accessToken: nextAccessToken,
+    accessToken: nextAccess.token,
     refreshToken: nextRefresh.token,
+    accessMaxAgeMs: nextAccess.maxAgeMs,
+    refreshMaxAgeMs: nextRefresh.maxAgeMs,
     user: toAuthUserProfile(staff),
   };
 }
@@ -617,7 +637,7 @@ export async function changePassword(
   }
 
   const familyId = generateOpaqueToken(16);
-  const accessToken = signAccessToken(staff.id, staff.role);
+  const access = signAccessToken(staff.id, staff.role);
   const refresh = signRefreshToken(staff.id, familyId);
 
   await RefreshTokenModel.create({
@@ -630,8 +650,10 @@ export async function changePassword(
   });
 
   return {
-    accessToken,
+    accessToken: access.token,
     refreshToken: refresh.token,
+    accessMaxAgeMs: access.maxAgeMs,
+    refreshMaxAgeMs: refresh.maxAgeMs,
     user: toAuthUserProfile(staff),
   };
 }

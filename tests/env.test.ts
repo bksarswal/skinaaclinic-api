@@ -23,7 +23,13 @@ describe('parseEnv', () => {
     expect(parsed.CLIENT_URL).toBe('http://localhost:3000');
     expect(parsed.BCRYPT_SALT_ROUNDS).toBe(12);
     expect(parsed.TRUST_PROXY).toBe(false);
+    expect(parsed.COOKIE_SAMESITE).toBe('lax');
     expect(Object.isFrozen(parsed)).toBe(true);
+  });
+
+  it('parses COOKIE_SAMESITE options', () => {
+    expect(parseEnv({ ...validConfig, COOKIE_SAMESITE: 'strict' }).COOKIE_SAMESITE).toBe('strict');
+    expect(parseEnv({ ...validConfig, COOKIE_SAMESITE: 'none' }).COOKIE_SAMESITE).toBe('none');
   });
 
   it('parses TRUST_PROXY variants (false, true, hop count, subnet string)', () => {

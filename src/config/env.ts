@@ -27,6 +27,8 @@ export const envSchema = z.object({
 
   CLIENT_URL: z.string().url('CLIENT_URL must be a valid URL'),
 
+  COOKIE_SAMESITE: z.enum(['lax', 'strict', 'none']).default('lax'),
+
   BCRYPT_SALT_ROUNDS: z.coerce
     .number()
     .int()
