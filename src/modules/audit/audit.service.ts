@@ -1,6 +1,7 @@
 import { Types } from 'mongoose';
 import { istDateRangeToUtc } from '../../utils/date.js';
 import { TryError } from '../../utils/error.js';
+import { logger } from '../../utils/logger.js';
 import {
   buildPaginationMeta,
   getPagination,
@@ -15,7 +16,7 @@ import type {
   RecordAuditInput,
 } from './audit.types.js';
 
-const SENSITIVE_KEY_PATTERN = /password|token|hash|secret/i;
+const SENSITIVE_KEY_PATTERN = /password|token|hash|secret|authorization|cookie/i;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null) {
@@ -138,6 +139,20 @@ export async function record(input: RecordAuditInput): Promise<AuditLogItem> {
   }
 
   return toAuditLogItem(created);
+}
+
+/**
+ * Best-effort standalone audit log write for non-transactional events (e.g. login failure).
+ * Logs persistence failures without breaking the caller request.
+ */
+export async function recordSafe(input: RecordAuditInput): Promise<void> {
+  try {
+    await record(input);
+  }
+  catch (err: unknown)
+  {
+    logger.error({ err, action: input.action, resource: input.resource }, 'Failed to write standalone audit log');
+  }
 }
 
 /**

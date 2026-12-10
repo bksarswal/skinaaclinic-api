@@ -126,5 +126,19 @@ This document records architectural, technical, and operational decisions agreed
 ---
 
 ### 15. Sprint 1: Env-Driven Trust Proxy
-- **Decision**: Express `trust proxy` is configured in `app.ts` from `TRUST_PROXY` in `env.ts`, defaulting to `false` (off) and accepting `'false'`, `'true'`, a hop count integer (e.g. `1`), or a proxy IP/subnet string (e.g. `'loopback'`).
+- **Decision**: Express `trust proxy` is configured in `app.ts` from `TRUST_PROXY` in `env.ts`, defaulting to `false` (off) and accepting `'false'`, `'true'`, a hop count integer (e.g. `1`), or a proxy IP/subnet string (e.g. `'loopback'`). `TRUST_PROXY=true` is unsafe in production; use an explicit hop count or proxy IP/subnet.
 - **Context**: Prevents spoofed `X-Forwarded-For` headers when exposed directly while allowing accurate client IPs for rate limiting and audit logs behind a reverse proxy.
+
+---
+
+### 16. Sprint 1: Audit Failure Semantics
+- **Decision**:
+  - Audit writes performed inside a MongoDB transaction (`AuditService.record(..., { session })`) must fail and abort the enclosing operation if the audit write fails.
+  - Standalone non-transactional audit writes (such as `AUTH_LOGIN_FAILURE`) use `AuditService.recordSafe(...)`, which catches errors, logs them via `logger`, and never breaks the HTTP request.
+- **Context**: Security-sensitive state mutations require atomic audit trails, while failed login attempts must still return proper auth responses even if audit persistence hits a transient error.
+
+---
+
+### 17. Sprint 1: Staff `sessionsValidAfter` Session Invalidation Boundary
+- **Decision**: `Staff` stores `sessionsValidAfter: Date` (defaulting to creation time). `StaffService` updates `sessionsValidAfter = new Date()` inside the transaction on role change, deactivation, soft delete, own password change, and admin password reset. `Staff` has no dependency on `auth`; `auth` rejects refresh tokens issued before `sessionsValidAfter`.
+- **Context**: Keeps module boundaries clean (`staff` never imports `auth`) while guaranteeing immediate session revocation on privilege or credential changes.

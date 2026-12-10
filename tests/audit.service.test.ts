@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import mongoose, { Types } from 'mongoose';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import { AuditLogModel } from '../src/modules/audit/audit.model.js';
@@ -63,6 +63,30 @@ describe('AuditService', () => {
       });
       // Original object must not be mutated
       expect(original.password).toBe('plain-password');
+    });
+
+    it('strips authorization and cookie keys and handles circular references safely', () => {
+      const circular: Record<string, unknown> = {
+        safeKey: 'ok',
+        authorization: 'Bearer xyz',
+        Cookie: 'session=123',
+        headers: {
+          Authorization: 'Bearer nested',
+          cookie: 'rt=456',
+          userAgent: 'vitest',
+        },
+      };
+      circular['self'] = circular;
+
+      const sanitized = AuditService.sanitizeMetadata(circular);
+
+      expect(sanitized).toEqual({
+        safeKey: 'ok',
+        headers: {
+          userAgent: 'vitest',
+        },
+        self: '[Circular]',
+      });
     });
   });
 
@@ -138,6 +162,22 @@ describe('AuditService', () => {
 
       expect(await AuditLogModel.countDocuments({})).toBe(1);
     });
+
+    it('recordSafe logs errors without throwing when standalone audit write fails', async () => {
+      const spy = vi.spyOn(AuditLogModel, 'create').mockRejectedValueOnce(new Error('DB write error'));
+
+      await expect(
+        AuditService.recordSafe({
+          action: 'AUTH_LOGIN_FAILURE',
+          resource: 'auth',
+          status: 'FAILURE',
+          metadata: { email: 'user@skinaaclinic.com' },
+        }),
+      ).resolves.toBeUndefined();
+
+      expect(spy).toHaveBeenCalledTimes(1);
+      spy.mockRestore();
+    });
   });
 
   describe('list', () => {
@@ -198,6 +238,32 @@ describe('AuditService', () => {
         page: 2,
         limit: 2,
         totalPages: 2,
+      });
+    });
+
+    it('includes the full IST day for `to` filter and rejects invalid actorId', async () => {
+      await AuditLogModel.create([
+        {
+          action: 'AUTH_LOGIN_SUCCESS',
+          resource: 'auth',
+          status: 'SUCCESS',
+          createdAt: new Date('2026-12-10T18:29:59.999Z'), // 2026-12-10 23:59:59.999 IST
+        },
+        {
+          action: 'AUTH_LOGOUT',
+          resource: 'auth',
+          status: 'SUCCESS',
+          createdAt: new Date('2026-12-10T18:30:00.000Z'), // 2026-12-11 00:00:00.000 IST
+        },
+      ]);
+
+      const endOfDay = await AuditService.list({ from: '2026-12-10', to: '2026-12-10' });
+      expect(endOfDay.items).toHaveLength(1);
+      expect(endOfDay.items[0]?.action).toBe('AUTH_LOGIN_SUCCESS');
+
+      await expect(AuditService.list({ actorId: 'not-an-object-id' })).rejects.toMatchObject({
+        status: 400,
+        code: 'INVALID_ID',
       });
     });
   });
