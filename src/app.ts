@@ -1,10 +1,11 @@
 import express, { type Express } from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
-import { rateLimit } from 'express-rate-limit';
+import cookieParser from 'cookie-parser';
 import { pinoHttp } from 'pino-http';
 import { env } from './config/env.js';
 import { logger } from './utils/logger.js';
+import { globalLimiter } from './utils/rateLimit.js';
 import HealthRouter from './modules/health/health.route.js';
 import DocsRouter from './modules/docs/docs.route.js';
 import { errorHandler, notFoundHandler } from './utils/error.js';
@@ -33,21 +34,11 @@ app.use(
   }),
 );
 
-// 4. JSON body parsing with sensible limit
+// 4. JSON body parsing with sensible limit & cookie parsing
 app.use(express.json({ limit: '1mb' }));
+app.use(cookieParser());
 
 // 5. Global rate limiter (generous per IP)
-const globalLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 1000,
-  standardHeaders: 'draft-8',
-  legacyHeaders: false,
-  message: {
-    success: false,
-    message: 'Too many requests, please try again later.',
-    code: 'TOO_MANY_REQUESTS',
-  },
-});
 app.use(globalLimiter);
 
 // 6. Routes

@@ -71,4 +71,54 @@ This document records architectural, technical, and operational decisions agreed
 
 ## Project decisions
 
-_Add every decision approved in this project here, in the same commit as the change._
+### 9. Sprint 1: RBAC Matrix Scope & Live Role Authorization
+- **Decision**:
+  - The RBAC permission matrix in Sprint 1 defines permissions only for Sprint 1 resources (`staff`, `leaves`, `audit`). Each subsequent sprint appends its own resource rows.
+  - `authorize` middleware loads the staff member's live `role` and `isActive` / `deletedAt` status from MongoDB via `StaffService` on every protected request rather than trusting the `role` claim inside the JWT.
+- **Context**: Prevents stale permissions after a role change, deactivation, or soft delete while keeping module boundaries clean (`auth` calls `StaffService`, never `Staff` model directly).
+
+---
+
+### 10. Sprint 1: Authentication Cookies, Bearer Support & Logout
+- **Decision**:
+  - Login and refresh issue `accessToken` and `refreshToken` as `httpOnly` cookies (`secure: true` in production, `sameSite: 'lax'`, and `refreshToken` cookie `path` restricted to `/api/v1/auth`).
+  - `authenticate` accepts the access token from either the `accessToken` cookie or the `Authorization: Bearer <token>` header.
+  - Refresh tokens are stored hashed (SHA-256) in MongoDB and rotated on every `/api/v1/auth/refresh` call.
+  - `POST /api/v1/auth/logout` revokes the session using the `refreshToken` (from cookie or body) and clears auth cookies, even when the `accessToken` has expired.
+- **Context**: Supports browser clients (`withCredentials: true`) securely while remaining testable and ergonomic for API clients.
+
+---
+
+### 11. Sprint 1: Password Policy & Reset Flows
+- **Decision**:
+  - Staff accounts created by an admin start with an admin-provided temporary password, `mustChangePassword: true`, and enforced minimum password length.
+  - `POST /api/v1/staff/:id/reset-password` (`OWNER` / `ADMIN`, subject to role-management rules) sets a new temporary password, marks `mustChangePassword: true`, and revokes active refresh tokens.
+  - `POST /api/v1/auth/forgot-password` generates a single-use expiring reset token and logs the reset link in `development` mode only (no email/SMS provider in Sprint 1).
+- **Context**: Gives the clinic immediate admin-assisted onboarding and recovery without waiting for Sprint 6 notification channels.
+
+---
+
+### 12. Sprint 1: Staff Roles, Doctor Profile, Field Visibility & Soft Delete
+- **Decision**:
+  - `doctorProfile` is required when `role === 'DOCTOR'` and optional for `OWNER` / `ADMIN`; having a `doctorProfile` identifies a practicing doctor.
+  - Role hierarchy: only `OWNER` can create, update, deactivate, delete, or reset passwords for `OWNER` / `ADMIN` accounts; `ADMIN` manages `RECEPTIONIST`, `DOCTOR`, `TELECALLER`, and `ACCOUNTANT` and cannot assign `OWNER` or `ADMIN`. The last active `OWNER` can never be deleted, deactivated, or demoted.
+  - `employeeCode` is omitted for now.
+  - Staff list visibility: `OWNER` and `ADMIN` receive full staff fields; `RECEPTIONIST` and `TELECALLER` receive practicing doctors only with limited fields (`name`, `specialization`, `shifts`); `ACCOUNTANT` has no staff access in Sprint 1 (deferred to Sprint 5).
+  - Soft delete sets `deletedAt`; unique indexes on `email` and `phone` are partial unique indexes (`deletedAt: null`) so email/phone can be reused after soft delete.
+- **Context**: Enforces least privilege at the API layer and avoids permanent lockouts or reuse blockers on staff turnover.
+
+---
+
+### 13. Sprint 1: Leaves (IST Date Strings & Direct Approval)
+- **Decision**:
+  - Full-day leave dates are stored as IST `'YYYY-MM-DD'` strings (never UTC `Date` objects), with optional `'HH:mm'` start/end times for half-day or custom-window leaves.
+  - Only `OWNER` and `ADMIN` create and cancel leaves; leaves are created directly as `APPROVED` (no `PENDING` approval workflow). `DOCTOR` can read their own leaves only.
+- **Context**: Prevents timezone-shift bugs across UTC/IST boundaries when matching doctor availability in Sprint 3.
+
+---
+
+### 14. Sprint 1: Phone Normalization & Replica Set Test Environment
+- **Decision**:
+  - All Indian mobile numbers are normalized to `+91` + 10 digits (`+91XXXXXXXXXX`) via a shared utility before validation/storage.
+  - Automated integration tests run against an in-memory MongoDB replica set (`mongodb-memory-server`) so multi-document transactions and partial unique indexes are tested realistically without external DB dependencies.
+- **Context**: Matches Principle 10 and Data Integrity transaction requirements in `docs/master-prompt.md`.
